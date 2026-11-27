@@ -1,5 +1,3 @@
-// Exercises src/log.asm, src/http.asm and src/common.asm.
-// With an argument it also tries the network.
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -64,7 +62,6 @@ int main(int argc, char **argv) {
     buf_clear(&b);
     err_free(e);
 
-    // The log stays small: the start is kept, then the newest lines.
     for (int i = 0; i < 30000; i++) log_fmt("line %u", (uint64_t)i);
     log_text(&b);
     assert(strstr(b.ptr, "  line 0\n") && strstr(b.ptr, "  line 29999\n") && !strstr(b.ptr, "  line 3000\n"));

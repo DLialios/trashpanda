@@ -1,25 +1,18 @@
-; ui_widgets.asm - the things egui gives a program ready-made: buttons,
-; links, boxes to tick, a text field, scroll areas, modals, tooltips and a
-; spinner. Each draws itself in the rectangle it is given and says what the
-; pointer did to it. Their looks follow egui's dark theme.
-
 %define MODULE_UI
 %define UI_PART_WIDGETS
 %include "ui.inc"
 
 cextern sin
 
-; What a scroll area keeps from frame to frame, under its id.
 struc ScrollState
     .off_x:     resq 1
     .off_y:     resq 1
     .content_w: resq 1
     .content_h: resq 1
-    .seen:      resd 1              ; ui_scroll_end has run at least once
+    .seen:      resd 1
     .at_bottom: resd 1
 endstruc
 
-; A scroll area that has begun and not ended.
 struc ScrollFrame
     .st:        resq 1
     .id:        resq 1
@@ -29,7 +22,6 @@ struc ScrollFrame
     .flags:     resq 1
 endstruc
 
-; Where a modal was dragged to, from the middle of the window.
 struc ModalState
     .off_x:     resq 1
     .off_y:     resq 1
@@ -61,7 +53,7 @@ f_sixteen:      dq 16.0
 f_scale:        dq 1024.0
 f_1000:         dq 1000.0
 f_2pi:          dq 6.283185307179586
-f_spin:         dq 4.1887902047863905   ; 240 degrees
+f_spin:         dq 4.1887902047863905
 f_tip_delay:    dq 0.5
 f_tip_width:    dq 400.0
 f_13:           dq 13.0
@@ -74,10 +66,6 @@ f_bar_room:     dq 10.0
 
 section .text
 
-; ---------------------------------------------------------------------------
-; Buttons
-
-; ui_button(id, &rect, text, style or 0) -> UI_* bits.
 proc ui_button
     lvar .resp
     lvar .r, Rect_size
@@ -96,7 +84,6 @@ proc ui_button
     jz .end
     ccall ui_visuals, [rbp+.resp]
     mov rbx, rax
-    ; Under the pointer it is drawn a little larger.
     movsd xmm0, [rbx+WidgetVisuals.expansion]
     movsd xmm1, [r12+Rect.x]
     subsd xmm1, xmm0
@@ -154,8 +141,6 @@ proc ui_button
     done
 endproc
 
-; ui_button_size(text, style or 0, &size): the width and height the button
-; wants: its text, egui's padding round it, and the style's least size.
 proc ui_button_size
     frame rbx, r12
     mov r12, rdx
@@ -180,8 +165,6 @@ proc ui_button_size
     done
 endproc
 
-; ui_link(id, text, font, &rect or 0; xmm0: x, xmm1: y, xmm2: font size)
-; -> UI_* bits. Text to click, in the hyperlink colour.
 proc ui_link
     lvar .r, Rect_size
     lvar .resp
@@ -210,7 +193,6 @@ proc ui_link
     ccall ui_text_draw, rbx, 0
     test dword [rbp+.resp], UI_HOVERED
     jz .out
-    ; Underlined, a point and a half under the line it is written on.
     movsd xmm0, [rbp+.r+Rect.x]
     movsd [rbp+.line], xmm0
     addsd xmm0, [rbx+Text.w]
@@ -238,8 +220,6 @@ proc ui_link
     done
 endproc
 
-; ui_checkbox(id, &rect, &value) -> UI_* bits. A box to tick, in the middle
-; of the rectangle; a click turns the dword at `value` over.
 proc ui_checkbox
     lvar .resp
     lvar .r, Rect_size
@@ -253,10 +233,10 @@ proc ui_checkbox
     mov [rbp+.resp], rax
     test eax, UI_CLICKED
     jz .draw
-    xor dword [r13], 1
-    cmp dword [r13], 1
-    jbe .draw
-    mov dword [r13], 0              ; whatever it was, it is a truth value now
+    xor eax, eax
+    cmp dword [r13], 0
+    sete al
+    mov [r13], eax
 .draw:
     ccall ui_visible, r12
     test eax, eax
@@ -271,7 +251,6 @@ proc ui_checkbox
     mulsd xmm1, [f_half]
     addsd xmm1, [r12+Rect.y]
     movsd [rbp+.cy], xmm1
-    ; The box: 14 points, and a little more under the pointer.
     movsd xmm2, [f_seven]
     addsd xmm2, [rbx+WidgetVisuals.expansion]
     subsd xmm0, xmm2
@@ -293,7 +272,6 @@ proc ui_checkbox
 .tick_:
     cmp dword [r13], 0
     je .end
-    ; The tick, in the 8 points at the box's middle.
     movsd xmm0, [rbp+.cx]
     movsd xmm1, [rbp+.cy]
     movsd xmm2, xmm0
@@ -319,8 +297,6 @@ proc ui_checkbox
     done
 endproc
 
-; ui_selectable(id, &rect, text, selected) -> UI_* bits. A word to click
-; that is lit with the accent colour while it is the one selected.
 proc ui_selectable
     lvar .resp
     lvar .r, Rect_size
@@ -392,8 +368,6 @@ proc ui_selectable
     done
 endproc
 
-; ui_spinner(&rect): an arc that turns, to say that something is under
-; way. It asks for the next frame itself.
 proc ui_spinner
     lvar .cx
     lvar .cy
@@ -415,7 +389,6 @@ proc ui_spinner
     subsd xmm2, [f_two]
     maxsd xmm2, [f_one]
     movsd [rbp+.r], xmm2
-    ; As egui turns it: once round a second, its length swelling and shrinking.
     movsd xmm0, [ui_in+UiInput.time]
     call sin wrt ..plt
     mulsd xmm0, [f_spin]
@@ -436,11 +409,6 @@ proc ui_spinner
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Tooltips
-
-; ui_tooltip(id, text): show the text by the pointer once it has been on
-; that id's claim for half a second.
 proc ui_tooltip
     frame rbx
     mov rbx, rsi
@@ -455,7 +423,6 @@ proc ui_tooltip
     movsd xmm1, [f_tip_delay]
     comisd xmm0, xmm1
     jae .show
-    ; Not yet: come back when it is time.
     subsd xmm1, xmm0
     mulsd xmm1, [f_1000]
     cvttsd2si edi, xmm1
@@ -469,7 +436,6 @@ proc ui_tooltip
     done
 endproc
 
-; Draw the frame's tooltip, over everything else.
 proc ui_tooltip_draw_
     lvar .r, Rect_size
     lvar .text
@@ -490,7 +456,6 @@ proc ui_tooltip_draw_
     movsd xmm1, [rbx+Text.h]
     addsd xmm1, [f_eight]
     movsd [rbp+.r+Rect.h], xmm1
-    ; Below and right of the pointer, but inside the window.
     movsd xmm2, [ui_in+UiInput.mx]
     addsd xmm2, [f_twelve]
     movsd xmm3, [ui_in+UiInput.w]
@@ -529,12 +494,6 @@ proc ui_tooltip_draw_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Scroll areas
-
-; ui_scroll_begin(id, &rect, flags, &view): a scroll area fills the
-; rectangle. The content is as large as ui_scroll_end was told last frame;
-; `view` says where to draw it now.
 proc ui_scroll_begin
     lvar .f, ScrollFrame_size
     lvar .vr, Rect_size
@@ -548,10 +507,9 @@ proc ui_scroll_begin
     mov r15, rcx
     ccall ui_state, r12, ScrollState_size
     mov rbx, rax
-    ; How much shows: all of the rectangle, less the room of a solid bar.
     movsd xmm0, [r13+Rect.w]
     movsd xmm1, [r13+Rect.h]
-    xor ecx, ecx                    ; which ways there is somewhere to go
+    xor ecx, ecx
     test r14d, UI_SCROLL_V
     jz .needs_h
     movsd xmm2, [rbx+ScrollState.content_h]
@@ -579,7 +537,6 @@ proc ui_scroll_begin
     movsd [rbp+.f+ScrollFrame.view_w], xmm0
     movsd [rbp+.f+ScrollFrame.view_h], xmm1
     mov [rbp+.ent], rcx
-    ; How far it can go.
     movsd xmm2, [rbx+ScrollState.content_w]
     subsd xmm2, xmm0
     maxsd xmm2, [f_zero]
@@ -588,7 +545,6 @@ proc ui_scroll_begin
     subsd xmm3, xmm1
     maxsd xmm3, [f_zero]
     movsd [rbp+.max_y], xmm3
-    ; A log stays at its end while it is there.
     test r14d, UI_SCROLL_STICK
     jz .wheel
     cmp dword [rbx+ScrollState.seen], 0
@@ -625,7 +581,6 @@ proc ui_scroll_begin
     comisd xmm5, xmm3
     setae al
     mov [rbx+ScrollState.at_bottom], eax
-    ; Tell the caller where the content goes, on whole pixels.
     movsd [r15+ScrollView.off_x], xmm4
     movsd [r15+ScrollView.off_y], xmm5
     movsd xmm0, [r13+Rect.x]
@@ -648,7 +603,6 @@ proc ui_scroll_begin
     mov [rbp+.vr+Rect.x], rax
     mov rax, [r13+Rect.y]
     mov [rbp+.vr+Rect.y], rax
-    ; The area's claim, which is what the wheel finds.
     ccall ui_claim_, r12, r13, [rbp+.ent]
     ccall ui_clip_push, &rbp+.vr
     mov [rbp+.f+ScrollFrame.st], rbx
@@ -662,8 +616,6 @@ proc ui_scroll_begin
     done
 endproc
 
-; ui_scroll_end(xmm0: the content's width, xmm1: its height): the content
-; of the scroll area begun last is drawn. Draws its bars.
 proc ui_scroll_end
     lvar .f, ScrollFrame_size
     frame rbx
@@ -690,9 +642,6 @@ proc ui_scroll_end
     done
 endproc
 
-; The bar of a scroll area along one axis (0: down its right edge, 1: along
-; its bottom): drawn if the content is longer than what shows, and dragged
-; or pressed to scroll.
 proc ui_scroll_bar_
     lvar .track, Rect_size
     lvar .handle, Rect_size
@@ -725,7 +674,6 @@ proc ui_scroll_bar_
     mov [rbp+.pointer], rax
     mov rax, [ui_in+UiInput.dy]
     mov [rbp+.delta], rax
-    ; The track: the last 10 points of the width, the height that shows.
     movsd xmm0, [rbx+ScrollFrame.rect+Rect.x]
     addsd xmm0, [rbx+ScrollFrame.rect+Rect.w]
     subsd xmm0, [f_ten]
@@ -775,7 +723,6 @@ proc ui_scroll_bar_
     movsd xmm1, [rbp+.len]
     comisd xmm1, [f_sixteen]
     jbe .end
-    ; The handle is as much of the track as the view is of the content.
     movsd xmm0, [rbp+.len]
     mulsd xmm0, [rbp+.view]
     divsd xmm0, [rbp+.content]
@@ -798,7 +745,6 @@ proc ui_scroll_bar_
     jbe .draw
     test eax, UI_PRESS_STARTED
     jz .drag
-    ; A press beside the handle brings the handle's middle there.
     movsd xmm0, [rbp+.off]
     divsd xmm0, [rbp+.max]
     mulsd xmm0, [rbp+.travel]
@@ -845,8 +791,6 @@ proc ui_scroll_bar_
     call ui_request_repaint
 
 .draw:
-    ; A solid bar is always there, on a track of its own. A floating one
-    ; shows while the pointer is over the area, thin until it is on the bar.
     mov r14d, 0x505050ff
     movsd xmm0, [f_eight]
     test dword [rbx+ScrollFrame.flags], UI_SCROLL_SOLID
@@ -873,8 +817,6 @@ proc ui_scroll_bar_
     mov r14d, 0xb4b4b4ff
 .thickness:
     movsd [rbp+.thick], xmm0
-    ; Where the handle is: along the track by how far it is scrolled, and
-    ; against the area's outer edge across it.
     movsd xmm1, [rbp+.off]
     divsd xmm1, [rbp+.max]
     mulsd xmm1, [rbp+.travel]
@@ -909,8 +851,6 @@ proc ui_scroll_bar_
     done
 endproc
 
-; ui_scroll_rows(&view, rows; xmm0: the height of a row) -> rax: the first
-; row any of which shows, rdx: one past the last.
 public ui_scroll_rows
 ui_scroll_rows:
     movsd xmm1, [rdi+ScrollView.off_y]
@@ -930,8 +870,6 @@ ui_scroll_rows:
     cmova rax, rdx
     ret
 
-; ui_scroll_content(id, &size): how large the area's content was when it
-; was last drawn: two doubles, 0 if it never was.
 proc ui_scroll_content
     frame rbx
     mov rbx, rsi
@@ -943,12 +881,6 @@ proc ui_scroll_content
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Modals
-
-; ui_modal_begin(id, title, &open or 0, &body; xmm0: inside width, xmm1:
-; inside height) -> 1 if it shows. A window inside the window: a frame, a
-; title to drag it by, a button to close it, and `body` to draw in.
 proc ui_modal_begin
     lvar .o, Rect_size
     lvar .t, Rect_size
@@ -968,7 +900,6 @@ proc ui_modal_begin
     xor eax, eax
     done
 .shown:
-    ; Its size, frame and title included, but no larger than the window.
     addsd xmm0, [f_modal_w]
     minsd xmm0, [ui_in+UiInput.w]
     movsd [rbp+.o+Rect.w], xmm0
@@ -977,7 +908,6 @@ proc ui_modal_begin
     movsd [rbp+.o+Rect.h], xmm1
     ccall ui_state, r12, ModalState_size
     mov rbx, rax
-    ; In the middle, moved by how far it was dragged, and kept in the window.
     movsd xmm0, [ui_in+UiInput.w]
     subsd xmm0, [rbp+.o+Rect.w]
     movsd xmm2, xmm0
@@ -1006,7 +936,6 @@ proc ui_modal_begin
     movsd [rbx+ModalState.off_y], xmm0
 
     ccall ui_block, r12, &rbp+.o
-    ; A shadow: three dark edges, each wider and fainter than the last.
     movsd xmm0, [rbp+.o+Rect.x]
     subsd xmm0, [f_two]
     movsd [rbp+.t+Rect.x], xmm0
@@ -1037,7 +966,6 @@ proc ui_modal_begin
     movsd xmm1, [f_one]
     ccall ui_stroke_rect, &rbp+.o, UI_WINDOW_STROKE, UI_STROKE_INSIDE
 
-    ; The title bar, which moves the modal while it is held.
     mov rax, [rbp+.o+Rect.x]
     mov [rbp+.t+Rect.x], rax
     mov rax, [rbp+.o+Rect.y]
@@ -1071,7 +999,6 @@ proc ui_modal_begin
     mulsd xmm1, [f_half]
     addsd xmm1, [rbp+.t+Rect.y]
     ccall ui_text_draw, rax, 0
-    ; A line under it.
     movsd xmm0, [rbp+.o+Rect.x]
     addsd xmm0, [f_one]
     movsd [rbp+.t+Rect.x], xmm0
@@ -1086,7 +1013,6 @@ proc ui_modal_begin
     pxor xmm0, xmm0
     ccall ui_fill_rect, &rbp+.t, UI_WINDOW_STROKE
 
-    ; The button that closes it, at the title's right.
     test r14, r14
     jz .body
     movsd xmm0, [rbp+.o+Rect.x]
@@ -1165,17 +1091,12 @@ proc ui_modal_begin
     done
 endproc
 
-; ui_modal_end(): the modal begun last is drawn.
 proc ui_modal_end
     frame
     call ui_clip_pop
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The text field
-
-; The start of the character before byte `rsi` of the Buf's text.
 ui_char_prev_:
     mov rax, rsi
     mov rcx, [rdi+Buf.ptr]
@@ -1190,7 +1111,6 @@ ui_char_prev_:
 .end:
     ret
 
-; The start of the character after byte `rsi`.
 ui_char_next_:
     mov rax, rsi
     mov rcx, [rdi+Buf.ptr]
@@ -1208,7 +1128,6 @@ ui_char_next_:
 .end:
     ret
 
-; ui_edit_remove_(buf, from, to): take bytes from..to out of the text.
 proc ui_edit_remove_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -1219,14 +1138,13 @@ proc ui_edit_remove_
     add rdi, r12
     mov rdx, [rbx+Buf.len]
     sub rdx, r13
-    inc rdx                         ; the 0 at the end comes along
+    inc rdx
     call memmove wrt ..plt
     sub r13, r12
     sub [rbx+Buf.len], r13
     done
 endproc
 
-; ui_edit_cut_(buf) -> 1 if there was a selection, which is now removed.
 proc ui_edit_cut_
     frame rbx
     mov rbx, rdi
@@ -1247,9 +1165,6 @@ proc ui_edit_cut_
     done
 endproc
 
-; ui_edit_put_(buf, text, length) -> UI_TE_CHANGED if the text changed.
-; Type the text at the caret, in place of the selection. A field has one
-; line: line breaks and tabs become spaces, other control characters go.
 proc ui_edit_put_
     lvar .changed
     frame rbx, r12, r13, r14, r15
@@ -1261,7 +1176,7 @@ proc ui_edit_put_
     lea rdi, [r13+1]
     call ui_alloc
     mov r14, rax
-    xor r15d, r15d                  ; how many bytes are kept
+    xor r15d, r15d
     xor ecx, ecx
 .byte:
     cmp rcx, r13
@@ -1308,7 +1223,6 @@ proc ui_edit_put_
     done
 endproc
 
-; Put the selection on the clipboard, if there is one.
 proc ui_edit_copy_
     frame rbx
     mov rbx, rdi
@@ -1327,8 +1241,6 @@ proc ui_edit_copy_
     done
 endproc
 
-; ui_edit_keys_(buf) -> UI_TE_CHANGED and UI_TE_ENTER bits. What was typed
-; and pressed since the last frame, done to the field with the keyboard.
 proc ui_edit_keys_
     lvar .mods
     lvar .pasted
@@ -1410,7 +1322,7 @@ proc ui_edit_keys_
     jnz .left_step
     cmp rax, rdx
     je .left_step
-    cmova rax, rdx                  ; a selection closes at its left end
+    cmova rax, rdx
     jmp .move
 .left_step:
     ccall ui_char_prev_, rbx, rax
@@ -1422,7 +1334,7 @@ proc ui_edit_keys_
     jnz .right_step
     cmp rax, rdx
     je .right_step
-    cmovb rax, rdx                  ; and at its right end
+    cmovb rax, rdx
     jmp .move
 .right_step:
     ccall ui_char_next_, rbx, rax
@@ -1432,8 +1344,6 @@ proc ui_edit_keys_
     jmp .move
 .to_end:
     mov rax, [rbx+Buf.len]
-; The caret goes to rax, and the selection's other end with it unless
-; Shift is held.
 .move:
     mov [r12+UiEdit.cursor], rax
     test dword [rbp+.mods], UI_MOD_SHIFT
@@ -1503,8 +1413,6 @@ proc ui_edit_keys_
     done
 endproc
 
-; ui_focus(id): give that text field the keyboard, with all its text
-; selected; 0 takes the keyboard from whichever has it.
 public ui_focus
 ui_focus:
     mov [ui_s+UiState.focus_id], rdi
@@ -1513,8 +1421,6 @@ ui_focus:
     mov qword [ui_s+UiState.edit+UiEdit.scroll], 0
     ret
 
-; ui_text_edit(id, &rect, text Buf, hint or 0; xmm0: font size, xmm1: margin
-; left and right) -> UI_TE_* bits. One line of text to edit, in the Buf.
 proc ui_text_edit
     lvar .size
     lvar .margin
@@ -1594,7 +1500,6 @@ proc ui_text_edit
     jbe .pointer
     mov [ui_s+UiState.edit+UiEdit.anchor], rax
 .pointer:
-    ; While the button is held on the field, the caret follows the pointer.
     test dword [rbp+.resp], UI_PRESSED
     jz .caret
     movsd xmm0, [ui_in+UiInput.mx]
@@ -1626,7 +1531,6 @@ proc ui_text_edit
     mov rax, [ui_in+UiInput.time]
     mov [ui_s+UiState.edit+UiEdit.since], rax
 .caret:
-    ; A double click selects it all.
     test dword [rbp+.resp], UI_DOUBLE
     jz .measure
     mov qword [ui_s+UiState.edit+UiEdit.anchor], 0
@@ -1643,20 +1547,19 @@ proc ui_text_edit
     cvtsi2sd xmm0, dword [rbp+.pos]
     divsd xmm0, [f_scale]
     movsd [rbp+.ax], xmm0
-    ; Move the text so that the caret shows.
     movsd xmm0, [ui_s+UiState.edit+UiEdit.scroll]
     movsd xmm1, [rbp+.cx]
     movsd xmm2, [rbp+.iw]
     subsd xmm2, [f_two]
     movsd xmm3, xmm1
     subsd xmm3, xmm2
-    maxsd xmm0, xmm3                ; not past the right
-    minsd xmm0, xmm1                ; nor the left
+    maxsd xmm0, xmm3
+    minsd xmm0, xmm1
     mov rax, [rbp+.text]
     movsd xmm3, [rax+Text.w]
     subsd xmm3, xmm2
     maxsd xmm3, [f_zero]
-    minsd xmm0, xmm3                ; and no further than there is text
+    minsd xmm0, xmm3
     maxsd xmm0, [f_zero]
     cvtsd2si rax, xmm0
     cvtsi2sd xmm0, rax
@@ -1691,7 +1594,6 @@ proc ui_text_edit
     ccall ui_clip_push, &rbp+.r
     cmp qword [rbp+.focused], 0
     je .words
-    ; The selection, behind the text.
     movsd xmm0, [rbp+.cx]
     movsd xmm1, [rbp+.ax]
     ucomisd xmm0, xmm1
@@ -1732,7 +1634,6 @@ proc ui_text_edit
 .blink:
     cmp qword [rbp+.focused], 0
     je .unclip
-    ; The caret: half a second there, half a second not, from when it last moved.
     movsd xmm0, [ui_in+UiInput.time]
     subsd xmm0, [ui_s+UiState.edit+UiEdit.since]
     addsd xmm0, xmm0

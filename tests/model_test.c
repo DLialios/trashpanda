@@ -1,6 +1,3 @@
-// Exercises src/glimpse.asm, src/select.asm and src/appinfo.asm: the tests of
-// those modules in the Rust program's tests.rs, driven from C.
-// With an argument it also asks the real mirror.
 #include <arpa/inet.h>
 #include <assert.h>
 #include <netinet/in.h>
@@ -13,7 +10,6 @@
 #include <time.h>
 #include <unistd.h>
 
-// rt.inc and defs.inc
 typedef struct { char *ptr; size_t len, cap; } Buf;
 typedef struct Err { char *msg; struct Err *cause; int kind, code; } Err;
 typedef struct { char *name; uint64_t size; void *chunks; uint32_t nchunks, flags; uint64_t namelen; } Entry;
@@ -27,7 +23,6 @@ typedef struct {
     Depot **depots; uint64_t ndepots; PackRecord *records; uint64_t nrecords; char **warnings; uint64_t nwarnings;
 } Package;
 
-// model.inc
 enum { WINDOWS, MAC, LINUX, NO_PLATFORM = -1 };
 enum { SEL_SYSTEM, SEL_ARCH, SEL_LANGUAGE, SEL_LOW_VIOLENCE, SEL_OTHER, SEL_DLC };
 typedef struct { const char *kind, *value; } Pair;
@@ -130,9 +125,6 @@ void lookup_drop(void *);
 #define M (1u << MAC)
 #define L (1u << LINUX)
 
-// ---------------------------------------------------------------------------
-// Helpers
-
 static Record *parse(const char *json, uint32_t app) {
     Record *record = NULL;
     Err *err = appinfo_parse(json, strlen(json), app, &record);
@@ -150,7 +142,6 @@ static Tags for_systems(uint32_t mask) {
 
 static void put(TagMap *map, uint32_t id, Tags tags) { tagmap_put(map, id, &tags); }
 
-// A depot with files of these names.
 static Depot *depot_of(uint32_t id, const char **files, size_t count) {
     Depot *depot = calloc(1, sizeof *depot);
     depot->id = id;
@@ -192,9 +183,6 @@ static int selectors_are(const Offer *offer, const Selector *want, size_t count)
     buf_free(&found);
     return same;
 }
-
-// ---------------------------------------------------------------------------
-// A local HTTP server, and the paths requested from it.
 
 typedef const char *(*Reply)(const char *path, char **body);
 static struct { int fd; char url[64]; Reply reply; pthread_mutex_t lock; char requests[256][32]; int count; } server;
@@ -259,7 +247,6 @@ static void serve_with(Reply reply) {
 
 static void sleep_ms(int ms) { struct timespec ts = {ms / 1000, ms % 1000 * 1000000L}; nanosleep(&ts, NULL); }
 
-// A record for app `app` named `name`, with `count` depots base + n of DLC dlc_base + n.
 static char *record_json(uint32_t app, const char *name, uint32_t base, uint32_t dlc_base, int count) {
     Buf b = {0};
     buf_fmt(&b, "{\"status\": \"success\", \"data\": {\"%u\": {\"common\": {\"name\": \"%s\"}, \"depots\": {", (uint64_t)app, name);
@@ -269,26 +256,21 @@ static char *record_json(uint32_t app, const char *name, uint32_t base, uint32_t
     return b.ptr;
 }
 
-// ---------------------------------------------------------------------------
-
 static void guesses_what_a_depot_is_for_from_its_file_names(void) {
     assert(SYSTEMS("Game_Data/level0", "Game_Data/Managed/Code.DLL", "UnityPlayer.dll", "Game.exe") == W);
-    // Unity's scripts are .dll files on every system.
     assert(SYSTEMS("Game_Data/Managed/Code.dll", "Game.x86_64", "lib/libogg.so.0.8", "notes.so.txt") == L);
     assert(SYSTEMS("Game.app/Contents/MacOS/Game", "Game.app/Contents/Frameworks/UnityPlayer.dylib",
                    "Game.app/Contents/Resources/Data/Managed/Code.dll") == M);
-    // Proton: Windows programs and Linux libraries in one depot.
     assert(SYSTEMS("files/bin/wine64.exe", "files/lib/libwine.so") == (W | L));
     assert(SYSTEMS("bin/plugin.dll") == W);
     assert(SYSTEMS("pak0.pak", "readme.txt") == 0);
 
     assert(glimpse_mark("a/b/libfoo.so.1.2") == (LINUX | 256) && glimpse_mark("libfoo.so.") == (LINUX | 256));
     assert(glimpse_mark("libfoo.so.1a") == NO_PLATFORM && glimpse_mark("notes.so.txt") == NO_PLATFORM);
-    assert(glimpse_mark("x.so.1/readme") == NO_PLATFORM);     // Only the file's own name counts.
+    assert(glimpse_mark("x.so.1/readme") == NO_PLATFORM);
     assert(glimpse_mark("Game.X86") == LINUX && glimpse_mark("Tool.AppImage") == LINUX && glimpse_mark("a.x86_64") == LINUX);
     assert(glimpse_mark("Game.APP/Contents/MacOS/Game.exe") == MAC && glimpse_mark("lib.DYLIB") == (MAC | 256));
     assert(glimpse_mark("setup.EXE") == WINDOWS && glimpse_mark("d3d.Dll") == (WINDOWS | 256) && glimpse_mark("exe") == NO_PLATFORM);
-    // A folder with a program's name is no program.
     Entry folder = {.name = "Game.exe", .flags = 64};
     Depot depot = {.entries = &folder, .nentries = 1};
     assert(glimpse_systems(&depot) == 0);
@@ -300,8 +282,6 @@ static void guesses_what_a_depot_is_for_from_its_file_names(void) {
     assert(platform_here() == LINUX);
 }
 
-/// over the hill's record, cut down: three systems, a redistributable
-/// borrowed from another app, a DLC, and keys that are not depots.
 static const char OVER_THE_HILL[] = "{\"status\": \"success\", \"data\": {\"2929250\": {\"appid\": \"2929250\","
     "\"common\": {\"name\": \"over the hill\", \"type\": \"Game\"},"
     "\"depots\": {"
@@ -314,7 +294,6 @@ static const char OVER_THE_HILL[] = "{\"status\": \"success\", \"data\": {\"2929
     "\"public-beta\": {\"buildid\": \"26489201\", \"description\": \"Preview of upcoming updates.\"}},"
     "\"privatebranches\": \"1\"}}}}";
 
-/// A record with every kind of tag, as `parse` reads them.
 static const char EVERY_TAG[] = "{\"status\": \"success\", \"data\": {\"100\": {"
     "\"depots\": {"
     "\"101\": {},"
@@ -336,7 +315,6 @@ static void reads_an_apps_record(void) {
     uint32_t ids[] = {228989, 2929251, 2929252, 2929253, 5208450};
     assert(record->depots.count == 5);
     for (int i = 0; i < 5; i++) assert(record->depots.items[i].id == ids[i]);
-    // A borrowed depot is tagged like any other; where it comes from is no tag.
     Tags windows = for_systems(W), mac = for_systems(M), dlc = {.has_dlc = 1, .dlc = 5208450}, none = {0};
     assert(tags_equal(tagmap_get(&record->depots, 228989), &windows));
     assert(tags_equal(tagmap_get(&record->depots, 2929253), &mac));
@@ -347,7 +325,6 @@ static void reads_an_apps_record(void) {
     record_dlc(record, depots, 3, &found);
     assert(found.len == 4 && *(uint32_t *)found.ptr == 5208450);
     buf_free(&found);
-    // A copy says the same, and is its own.
     Record *copy = record_clone(record);
     record_free(record);
     assert(!strcmp(copy->name, "over the hill") && copy->depots.count == 5 && tags_equal(tagmap_get(&copy->depots, 2929253), &mac));
@@ -366,13 +343,11 @@ static void reads_an_apps_record(void) {
     mac_dlc.has_dlc = 1, mac_dlc.dlc = 200;
     assert(tags_equal(TAG(107), &mac_dlc));
     assert(TAG(108)->has_dlc && TAG(108)->dlc == 300);
-    // Whoever has the app has its own ID, so that is no DLC.
     assert(tags_equal(TAG(109), &none));
     assert(tags_equal(TAG(110), &none));
     #undef TAG
     record_free(every);
 
-    // A DLC's record may have no `common`, or nothing at all, as 512031's does.
     Record *bare = parse("{\"status\": \"success\", \"data\": {\"512031\": {\"appid\": \"512031\"}}}", 512031);
     assert(bare && !bare->name && bare->depots.count == 0);
     record_free(bare);
@@ -389,7 +364,6 @@ static void reads_an_apps_record(void) {
     assert(err && !strcmp(err->msg, "the mirror has no record of app 7") && !out);
     err_free(err);
 
-    // Space round a value is no part of it; a value that is not text is none; the systems keep their order.
     Record *odd = parse("{\"status\": \"success\", \"data\": {\"5\": {\"common\": {\"name\": \"  Spaced out \\n\"}, \"depots\": {"
                         "\"1\": {\"config\": {\"oslist\": \" linux , windows,beos,linux\", \"osarch\": \" 64 \", \"language\": 7, \"lowviolence\": \"0\"}},"
                         "\"2\": {\"dlcappid\": \" 9 \", \"config\": {\"optionaldlc\": \"8\"}},"
@@ -424,7 +398,6 @@ static void chooses_depots_by_steams_rule(void) {
     offer_start(&offer, LINUX, &start);
     assert(start.has_system && start.system == LINUX && !strcmp(start.arch, "64") && !strcmp(start.language, "english"));
     assert(!start.low_violence && start.nwithout == 0);
-    // Untagged depots are always chosen; 102 runs on Linux too; 107 is for macOS.
     assert(SKIPS(&tags, &start, 103, 104, 106, 107));
 
     Choices choices;
@@ -451,7 +424,6 @@ static void chooses_depots_by_steams_rule(void) {
     assert(choices.nwithout == 0 && !choices.without);
     choices_free(&choices);
     choices_free(&copy);
-    // No extra language leaves out every depot with one; low violence adds its depots to the rest.
     choices_clone(&start, &choices);
     choices.language = NULL;
     choices.low_violence = 1;
@@ -463,7 +435,6 @@ static void chooses_depots_by_steams_rule(void) {
     assert(!select_chosen(tagmap_get(&tags, 102), &nothing) && !select_fits(tagmap_get(&tags, 106), &nothing));
     assert(select_fits(tagmap_get(&tags, 108), &nothing));
 
-    // The values of each kind, and which is chosen.
     Buf values = {0};
     offer_values(&offer, &all[0], &start, &values);
     Value *value = (Value *)values.ptr;
@@ -494,8 +465,6 @@ static void chooses_depots_by_steams_rule(void) {
 }
 
 static void a_kind_with_one_value_is_hidden_but_applies(void) {
-    // Bodycam: a game depot with no tags and two Windows redistributables,
-    // opened on Linux.
     TagMap tags = {0};
     put(&tags, 2406771, (Tags){0});
     put(&tags, 228990, for_systems(W));
@@ -509,24 +478,20 @@ static void a_kind_with_one_value_is_hidden_but_applies(void) {
     assert(start.has_system && start.system == WINDOWS);
     assert(SKIPS(&tags, &start));
     choices_free(&start), offer_free(&offer), tagmap_free(&tags);
-    // Only 64-bit: nothing else to choose, and the 64-bit depot stays.
     put(&tags, 1, (Tags){.arch = intern("64")});
     offer_of(&tags, &offer);
     assert(selectors_are(&offer, NULL, 0));
     offer_start(&offer, NO_PLATFORM, &start);
     assert(!start.has_system && SKIPS(&tags, &start));
     choices_free(&start), offer_free(&offer), tagmap_free(&tags);
-    // A language is shown however few there are, as "No extra" can be chosen instead.
     put(&tags, 1, (Tags){.language = intern("german")});
     put(&tags, 2, (Tags){0});
     offer_of(&tags, &offer);
     Selector language = {SEL_LANGUAGE};
     assert(selectors_are(&offer, &language, 1));
-    // With no English, no extra language is chosen at first.
     offer_start(&offer, NO_PLATFORM, &start);
     assert(SKIPS(&tags, &start, 1));
     choices_free(&start), offer_free(&offer), tagmap_free(&tags);
-    // A system that is not here starts on the first, in the order Windows, macOS, Linux.
     put(&tags, 1, for_systems(L));
     put(&tags, 2, for_systems(W));
     offer_of(&tags, &offer);
@@ -536,7 +501,6 @@ static void a_kind_with_one_value_is_hidden_but_applies(void) {
     assert(start.system == LINUX);
     offer_start(&offer, MAC, &start);
     assert(start.system == WINDOWS);
-    // An architecture other than 64-bit starts on the first.
     offer_free(&offer), tagmap_free(&tags);
     put(&tags, 1, (Tags){.arch = intern("arm")});
     put(&tags, 2, (Tags){.arch = intern("32")});
@@ -565,7 +529,6 @@ static void sizes_what_each_dlc_adds(void) {
     choices_clone(&choices, &windows);
     windows.system = WINDOWS;
     assert(select_dlc_size(&tags, sizes, 5, &windows, 9) == 10000);
-    // What a DLC adds does not depend on whether it is ticked.
     choices_without_insert(&choices, 9);
     assert(select_dlc_size(&tags, sizes, 5, &choices, 9) == 1000);
     assert(select_dlc_size(&tags, sizes, 5, &choices, 8) == 0 && select_dlc_size(&tags, sizes, 3, &choices, 9) == 0);
@@ -592,7 +555,6 @@ static void works_out_systems_from_the_files_without_a_record(void) {
     assert(SKIPS(&tags, &start, 2));
     offer_free(&offer), tagmap_free(&tags);
 
-    // With a record, a depot it does not list has no tags, and the files say nothing.
     Record *record = parse("{\"status\": \"success\", \"data\": {\"9\": {\"depots\": {\"1\": {\"config\": {\"oslist\": \"macos\", \"tier\": \"x\"}}}}}}", 9);
     select_tags(depots, 4, record, &tags);
     record_free(record);
@@ -609,23 +571,20 @@ static void offers_kinds_of_tag_it_does_not_know(void) {
     TagMap *tags = &record->depots;
     Tags *three = tagmap_get(tags, 3);
     assert(three->nother == 1 && !strcmp(three->other[0].kind, "tier") && !strcmp(three->other[0].value, "b"));
-    assert(tagmap_get(tags, 5)->nother == 0);       // An empty value is no tag.
+    assert(tagmap_get(tags, 5)->nother == 0);
     Buf words = {0};
     tags_words(three, NULL, &words);
     assert(words.len == 16 && !strcmp(((char **)words.ptr)[0], "Linux") && !strcmp(((char **)words.ptr)[1], "tier: b"));
     words_free(&words);
 
-    // Each is a selector under Steam's own name for it, after the kinds known.
     Offer offer;
     offer_of(tags, &offer);
-    // Depot 3 is the only one with a system, so there is no choice of system.
     Selector kinds[] = {{SEL_OTHER, "realm"}, {SEL_OTHER, "tier"}};
     assert(selectors_are(&offer, kinds, 2));
     assert(!strcmp(selector_label(&kinds[0]), "realm"));
     assert(offer_count(&offer, &kinds[0]) == 2 && offer_count(&offer, &kinds[1]) == 3);
     Selector unknown = {SEL_OTHER, "nothing"};
     assert(offer_count(&offer, &unknown) == 1 && !selector_equal(&unknown, &kinds[0]));
-    // One value is a switch that starts off; several are a choice that starts on the first.
     Choices start;
     offer_start(&offer, NO_PLATFORM, &start);
     assert(start.nother == 1 && !strcmp(start.other[0].kind, "tier") && !strcmp(start.other[0].value, "a"));
@@ -643,7 +602,6 @@ static void offers_kinds_of_tag_it_does_not_know(void) {
     assert(SKIPS(tags, &choices, 2, 3, 4));
     choices_free(&choices);
 
-    // "None" first, then the values as Steam wrote them.
     Buf values = {0};
     offer_values(&offer, &kinds[1], &start, &values);
     Value *value = (Value *)values.ptr;
@@ -662,7 +620,6 @@ static void offers_kinds_of_tag_it_does_not_know(void) {
     offer_free(&offer);
     record_free(record);
 
-    // "None" counts: 10 values and None are 11 to choose from. So does "No extra".
     const char *names[10];
     char text[10][4];
     for (int i = 0; i < 10; i++) snprintf(text[i], 4, "v%02d", i), names[i] = intern(text[i]);
@@ -672,7 +629,6 @@ static void offers_kinds_of_tag_it_does_not_know(void) {
     Offer spoken = {.languages = names, .nlanguages = 10};
     Selector language = {SEL_LANGUAGE};
     assert(offer_count(&spoken, &language) == 11);
-    // Every tile kind in the order of `selectors`, DLC last.
     uint32_t dlc[] = {7, 8};
     OfferKind others[] = {{intern("a"), names, 10}, {intern("b"), names, 3}, {intern("c"), names, 0}};
     Offer full = {.systems = W | L, .low_violence = 1, .archs = names, .narchs = 2, .languages = names, .nlanguages = 10,
@@ -697,7 +653,6 @@ static void sizes_what_each_value_adds(void) {
     Choices choices;
     offer_start(&offer, LINUX, &choices);
     Selector language = {SEL_LANGUAGE}, system = {SEL_SYSTEM}, dlc = {SEL_DLC};
-    // Each under the other choices: English on Linux leaves out the Windows depot.
     Buf values = {0};
     offer_values(&offer, &language, &choices, &values);
     Value *value = (Value *)values.ptr;
@@ -706,19 +661,16 @@ static void sizes_what_each_value_adds(void) {
     assert(!strcmp(value[1].name, "German") && !value[1].chosen && select_value_size(&tags, sizes, 6, &value[1].choices, &language) == 100010);
     assert(!strcmp(value[2].name, "English") && value[2].chosen && select_value_size(&tags, sizes, 6, &value[2].choices, &language) == 1100);
     values_free(&values);
-    // What all the DLC add under the choices.
     Choices german;
     choices_clone(&choices, &german);
     german.language = intern("german");
     assert(select_value_size(&tags, sizes, 6, &german, &dlc) == 100000 && select_value_size(&tags, sizes, 6, &choices, &dlc) == 0);
     choices_free(&german);
-    // A DLC left out adds nothing to its language.
     choices_without_insert(&choices, 9);
     offer_values(&offer, &language, &choices, &values);
     value = (Value *)values.ptr;
     assert(!strcmp(value[1].name, "German") && select_value_size(&tags, sizes, 6, &value[1].choices, &language) == 10);
     values_free(&values);
-    // A system adds the depots only for it.
     offer_values(&offer, &system, &choices, &values);
     value = (Value *)values.ptr;
     assert(values.len == 2 * sizeof(Value));
@@ -753,7 +705,6 @@ static void names_and_words(void) {
     assert(!strcmp(text.ptr, "SecondDLC 21DLC 22"));
     buf_free(&text);
 
-    // Every kind of tag, in the words the selectors use.
     Tags tags = for_systems(L | W);
     tags.arch = intern("64"), tags.language = intern("schinese"), tags.low_violence = 1, tags.has_dlc = 1, tags.dlc = 20;
     tags_set_other(&tags, "tier", "b");
@@ -796,7 +747,6 @@ static void a_package_that_carries_the_record_needs_no_mirror(void) {
     record_free(carried);
     names_free(&names);
 
-    // A record that is no use is passed over, and so is a package without one, or without an app.
     carried = NULL;
     records[2].json = "<html>";
     assert(appinfo_bundled(&package, &carried, &names) == 0 && !carried);
@@ -821,12 +771,11 @@ static const char *sixty_four_reply(const char *path, char **body) {
 static void looks_up_the_app_then_the_names_of_at_most_64_of_its_dlc(void) {
     game_record = record_json(10, "Game", 1000, 2000, 70);
     serve_with(sixty_four_reply);
-    // Only the DLC of depots in the package count.
     uint32_t depots[71];
     for (int n = 0; n < 70; n++) depots[n] = 1000 + n;
     depots[70] = 5;
     char base[80];
-    snprintf(base, sizeof base, "%s//", server.url);      // Slashes at the end are no part of it.
+    snprintf(base, sizeof base, "%s//", server.url);
     void *lookup = lookup_start(base, 10, depots, 71);
     Found found[80];
     int count = 0;
@@ -839,7 +788,6 @@ static void looks_up_the_app_then_the_names_of_at_most_64_of_its_dlc(void) {
     assert(!lookup_found(lookup, &found[count]));
     assert(count == 63 && found[0].kind == 0 && found[0].record && !strcmp(found[0].record->name, "Game"));
     assert(found[0].record->depots.count == 70);
-    // 2001 has no name and 2002 fails; both show as their ID.
     assert(found[1].kind == 1 && found[1].dlc == 2000 && !strcmp(found[1].name, "Pack 2000"));
     assert(found[2].dlc == 2003 && found[62].dlc == 2063 && !strcmp(found[62].name, "Pack 2063"));
     assert(server.count == 65);
@@ -862,12 +810,11 @@ static const char *late_reply(const char *path, char **body) {
 }
 
 static void a_lookup_for_an_earlier_package_changes_nothing(void) {
-    // The first app's record comes late, after the second's, and has a DLC to look up.
     serve_with(late_reply);
     uint32_t first_depot = 11, second_depot = 21;
     void *first = lookup_start(server.url, 10, &first_depot, 1);
     sleep_ms(50);
-    lookup_drop(first);     // Another package is opened: this returns at once.
+    lookup_drop(first);
     void *second = lookup_start(server.url, 20, &second_depot, 1);
     Found found;
     Record *record = NULL;
@@ -884,22 +831,19 @@ static void a_lookup_for_an_earlier_package_changes_nothing(void) {
     }
     assert(taken == 1 && record && !strcmp(record->name, "Second"));
     record_free(record);
-    sleep_ms(800);      // The first app's record has come by now.
+    sleep_ms(800);
     assert(!lookup_found(second, &found));
-    // The first lookup stopped once its record came, without looking up the DLC.
     assert(server.count == 2);
     int ten = !strcmp(server.requests[0], "/10") || !strcmp(server.requests[1], "/10");
     int twenty = !strcmp(server.requests[0], "/20") || !strcmp(server.requests[1], "/20");
     assert(ten && twenty);
     lookup_drop(second);
 
-    // Let go before anything was taken: what was found is freed with it.
     void *unread = lookup_start(server.url, 20, &second_depot, 1);
     sleep_ms(300);
     lookup_drop(unread);
     lookup_drop(NULL);
 
-    // A mirror that cannot be reached gives no record, and the lookup still ends.
     void *nowhere = lookup_start("http://127.0.0.1:1", 20, &second_depot, 1);
     started = time(NULL);
     taken = 0;
@@ -912,7 +856,7 @@ static void a_lookup_for_an_earlier_package_changes_nothing(void) {
     lookup_drop(nowhere);
 
     void *mirror = mirror_new(server.url);
-    Err *err = mirror_record(mirror, 12, &record);       // Its answer is for app 12.
+    Err *err = mirror_record(mirror, 12, &record);
     assert(!err && !strcmp(record->name, "First's DLC"));
     record_free(record);
     serve_with(sixty_four_reply);
@@ -994,7 +938,7 @@ int main(int argc, char **argv) {
     looks_up_the_app_then_the_names_of_at_most_64_of_its_dlc();
     a_lookup_for_an_earlier_package_changes_nothing();
     if (argc > 1) asks_the_real_mirror();
-    sleep_ms(200);      // Let the lookups' threads finish.
+    sleep_ms(200);
 
     Buf log = {0};
     log_text(&log);

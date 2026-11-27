@@ -1,25 +1,11 @@
-; json.asm - reading JSON into a tree, and writing JSON strings.
-;
-; A value is a JVal in an arena, so a whole tree is freed with its arena.
-; Everywhere a value is taken, a null pointer is fine and reads as JSON's
-; null: looking up a key in something that is not an object gives null, as
-; serde_json's indexing does.
-
 %define MODULE_JSON
 %include "rt.inc"
 %include "defs.inc"
 
-JSON_DEPTH equ 128                  ; how deep arrays and objects may nest
+JSON_DEPTH equ 128
 
 section .text
 
-; While parsing, these registers hold the state, across every procedure:
-;   r12  the next byte to read      r13  the end of the text
-;   r14  the arena                  r15  a Buf used as a stack of items
-;   rbx  how deep the value being read is nested
-
-; json_parse(text, length, arena) -> rax: the value, or 0 if the text is not
-; JSON, and then rdx: how many bytes in the mistake is.
 proc json_parse
     lvar .stack, Buf_size
     lvar .start
@@ -36,7 +22,6 @@ proc json_parse
     call json_value_
     test rax, rax
     jz .failed
-    ; Nothing but space may follow.
     call json_space_
     cmp r12, r13
     jb .failed
@@ -53,7 +38,6 @@ proc json_parse
     done
 endproc
 
-; Skip spaces, tabs and line ends. Keeps rax.
 json_space_:
     cmp r12, r13
     jae .end
@@ -72,7 +56,6 @@ json_space_:
 .end:
     ret
 
-; json_new_(type) -> a new JVal of that type.
 proc json_new_
     frame rbx
     mov ebx, edi
@@ -83,7 +66,6 @@ proc json_new_
     done
 endproc
 
-; json_value_() -> the value at r12, or 0.
 proc json_value_
     lvar .base
     lvar .node
@@ -212,7 +194,6 @@ proc json_value_
     mov [rax+JVal.b], rcx
     done
 
-; Skip digits; the zero flag is set if there were none.
 .digits:
     xor edx, edx
 .digit:
@@ -311,8 +292,6 @@ proc json_value_
     mov edi, JSON_OBJECT
     mov ecx, 16
 
-; Move the items stacked since .base into the arena, under a new value of
-; the type in edi whose items are ecx bytes each.
 .collect:
     mov [rbp+.key], rcx
     call json_new_
@@ -348,14 +327,11 @@ proc json_value_
 .s_null:  db "null"
 endproc
 
-; json_string_() -> rax: the text of the string at r12, in the arena with a
-; 0 after it, or 0 if it is badly written; rdx: its length.
 proc json_string_
     lvar .out
     lvar .start
     frame
     inc r12
-    ; Find the closing quote, to know how much room the text needs at most.
     mov rsi, r12
 .find:
     cmp rsi, r13
@@ -416,10 +392,9 @@ proc json_string_
     mov edx, eax
     and edx, 0xfc00
     cmp edx, 0xdc00
-    je .fail                        ; the second half of a pair, alone
+    je .fail
     cmp edx, 0xd800
     jne .encode
-    ; The first half of a pair: the second has to follow.
     mov rdx, r13
     sub rdx, r12
     cmp rdx, 6
@@ -504,7 +479,6 @@ proc json_string_
     xor eax, eax
     done
 
-; Four hex digits at r12 -> eax; carry set if they are not there.
 .hex4:
     mov rdx, r13
     sub rdx, r12
@@ -536,10 +510,6 @@ proc json_string_
     ret
 endproc
 
-; ---------------------------------------------------------------------------
-; Looking at a value
-
-; json_type(value) -> JSON_NULL ... JSON_OBJECT.
 public json_type
 json_type:
     xor eax, eax
@@ -549,8 +519,6 @@ json_type:
 .end:
     ret
 
-; json_get(value, key) -> the member of an object with that key, or 0. Of
-; members with the same key, the last counts.
 proc json_get
     frame rbx, r12, r13
     xor eax, eax
@@ -579,8 +547,6 @@ proc json_get
     done
 endproc
 
-; json_str(value) -> rax: the text of a string as a C string, or 0 if the
-; value is not a string; rdx: its length.
 public json_str
 json_str:
     xor eax, eax
@@ -594,8 +560,6 @@ json_str:
 .end:
     ret
 
-; json_len(value) -> how many items an array or members an object has;
-; 0 for anything else.
 public json_len
 json_len:
     xor eax, eax
@@ -607,8 +571,6 @@ json_len:
 .end:
     ret
 
-; json_at(value, index) -> the item of an array, or the value of the member
-; of an object, at that index; 0 if there is none.
 public json_at
 json_at:
     xor eax, eax
@@ -629,8 +591,6 @@ json_at:
 .end:
     ret
 
-; json_key(value, index) -> the key of the member of an object at that
-; index, or 0.
 public json_key
 json_key:
     xor eax, eax
@@ -646,11 +606,6 @@ json_key:
 .end:
     ret
 
-; ---------------------------------------------------------------------------
-; Writing
-
-; json_put_string(buf, text): append a C string as a JSON string, quoted
-; and escaped as serde_json does.
 proc json_put_string
     frame rbx, r12
     mov rbx, rdi

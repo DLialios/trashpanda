@@ -1,6 +1,3 @@
-; depot.asm - Steam content formats: the package zip, depot manifests and
-; CDN chunks.
-
 %define MODULE_DEPOT
 %include "defs.inc"
 
@@ -9,7 +6,6 @@ cextern lzma_properties_decode, lzma_raw_decoder, lzma_code, lzma_end
 
 extern zip_open, zip_next, zip_entry_is_dir, zip_read
 
-; An archive and an entry of one, as zip.asm has them.
 struc Zip
     .data:      resq 1
     .len:       resq 1
@@ -31,17 +27,16 @@ struc ZipEntry
     .data:      resq 1
 endstruc
 
-; What a package's .lua file says. The text it points at is in an arena.
 struc Lua
-    .added:     resb Buf_size       ; LuaAdded: every ID the file adds, in its order
-    .keys:      resb Buf_size       ; LuaKey: the depot keys
-    .names:     resb Buf_size       ; LuaName: comments naming depots
-    .build:     resq 1              ; the build comment, or 0
+    .added:     resb Buf_size
+    .keys:      resb Buf_size
+    .names:     resb Buf_size
+    .build:     resq 1
 endstruc
 
 struc LuaAdded
     .id:        resq 1
-    .name:      resq 1              ; the comment naming it, or 0
+    .name:      resq 1
 endstruc
 
 struc LuaKey
@@ -54,42 +49,42 @@ struc LuaName
     .name:      resq 1
 endstruc
 
-; A protobuf field as pb_next_ reads it. Varints and fixed-width numbers
-; are a value; bytes are a pointer and a length. The other is 0, which is
-; what the Rust program's Value::int and Value::bytes give for the wrong kind.
 struc PbField
-    .number:    resq 1              ; 0 after the last field
+    .number:    resq 1
     .value:     resq 1
     .ptr:       resq 1
     .len:       resq 1
 endstruc
 
-; The first field of each number in a message, as pb_scan_ collects them.
 struc PbSlot
     .value:     resq 1
     .ptr:       resq 1
     .len:       resq 1
 endstruc
 
-; A manifest read from a package, waiting to be parsed.
 struc PackManifest
     .name:      resq 1
-    .data:      resq 1              ; malloc'd
+    .data:      resq 1
     .len:       resq 1
 endstruc
 
 SECTION_PAYLOAD  equ 0x71F617D0
 SECTION_METADATA equ 0x1F4812BE
-SECTION_END      equ 0x32C415AB     ; the end marker; no length follows
+SECTION_END      equ 0x32C415AB
 
 LZMA_FILTER_LZMA1 equ 0x4000000000000001
+LZMA_VLI_UNKNOWN  equ -1
+LZMA_FINISH       equ 3
+LZMA_STREAM_END   equ 1
+LZMA_MEM_ERROR    equ 5
+LZMA_MEMLIMIT_ERROR equ 6
+LZMA_BUF_ERROR    equ 10
 LZMA_STREAM_SIZE  equ 136
 LZMA_NEXT_IN      equ 0
 LZMA_AVAIL_IN     equ 8
 LZMA_NEXT_OUT     equ 24
 LZMA_AVAIL_OUT    equ 32
 
-; Set a Buf among the locals to empty. Changes rax only.
 %macro empty_buf 1
     xor eax, eax
     mov [%1+Buf.ptr], rax
@@ -99,11 +94,6 @@ LZMA_AVAIL_OUT    equ 32
 
 section .text
 
-; ---------------------------------------------------------------------------
-; Small things
-
-; utf8_valid_(bytes, count) -> 1 if they are well-formed UTF-8, as Rust's
-; from_utf8 judges it.
 utf8_valid_:
     add rsi, rdi
 .next:
@@ -115,12 +105,9 @@ utf8_valid_:
     jb .next
     cmp al, 0xc2
     jb .no
-    mov r8d, 1                      ; bytes to come after the next one
+    mov r8d, 1
     cmp al, 0xe0
     jb .tail_first
-    ; The byte after the first narrows what the first allows: nothing
-    ; written longer than need be, no half of a UTF-16 pair, nothing past
-    ; U+10FFFF.
     mov ecx, 0x80
     mov edx, 0xbf
     cmp al, 0xf0
@@ -175,8 +162,6 @@ utf8_valid_:
     mov eax, 1
     ret
 
-; trim_(start, end) -> rax: start, rdx: end, without the white space at
-; either end.
 trim_:
     cmp rdi, rsi
     jae .end
@@ -206,7 +191,6 @@ trim_:
     mov rdx, rsi
     ret
 
-; ends_with_(text, length, suffix, its length) -> 1 if the text ends so.
 ends_with_:
     xor eax, eax
     cmp rsi, rcx
@@ -219,7 +203,6 @@ ends_with_:
 .end:
     ret
 
-; arena_fmt_(arena, format, ...) -> the formatted text, in the arena.
 proc arena_fmt_
     va_enter 2
     lvar .text, Buf_size
@@ -236,8 +219,6 @@ proc arena_fmt_
     done
 endproc
 
-; parse_key(hex, length, key) -> 1 if the text is 64 hex digits, a depot
-; key, which is then in `key`. Otherwise `key` may be partly written.
 public parse_key
 parse_key:
     cmp rsi, 64
@@ -262,7 +243,6 @@ parse_key:
 .bad:
     xor eax, eax
     ret
-; The value of the hex digit in eax, or carry set if it is none.
 .digit:
     lea r8d, [rax-'0']
     cmp r8d, 9
@@ -280,8 +260,6 @@ parse_key:
     stc
     ret
 
-; base64_(text, length, out) -> Err. Decode base64 as Valve writes it: in
-; lines, with a line break at the end. `out` is cleared first.
 proc base64_
     frame rbx, r12, r13, r14, r15
     mov rbx, rdx
@@ -289,7 +267,6 @@ proc base64_
     lea r13, [rdi+rsi]
     ccall buf_clear, rbx
     ccall buf_reserve, rbx, 0
-    ; The padding and white space at the end are not content.
 .trim:
     cmp r13, r12
     jbe .trimmed
@@ -302,8 +279,8 @@ proc base64_
     dec r13
     jmp .trim
 .trimmed:
-    xor r14d, r14d                  ; bits read
-    xor r15d, r15d                  ; how many of them are not yet written
+    xor r14d, r14d
+    xor r15d, r15d
 .next:
     cmp r12, r13
     jae .ok
@@ -351,7 +328,6 @@ proc base64_
 .bad:
     ccall err_make, 0, "invalid base64 in file name"
     done
-; Sets the zero flag if al is white space. Keeps eax.
 .is_space:
     cmp al, ' '
     je .space
@@ -366,12 +342,6 @@ proc base64_
     ret
 endproc
 
-; ---------------------------------------------------------------------------
-; Chunks
-
-; steam_decrypt(data, length, key, out) -> Err. Steam's chunk and file-name
-; encryption: an ECB-encrypted IV, then AES-256-CBC with PKCS#7 padding.
-; `out` is cleared, then holds the plain content.
 proc steam_decrypt
     lvar .context, AES_CTX
     lvar .iv, 16
@@ -392,13 +362,11 @@ proc steam_decrypt
     movdqu xmm0, [rbx]
     movdqu [rbp+.iv], xmm0
     ccall aes256_decrypt_block, &rbp+.context, &rbp+.iv
-    lea r14, [r12-16]               ; the length of what the IV is for
+    lea r14, [r12-16]
     ccall buf_reserve, r13, r14
     lea rdx, [rbx+16]
     ccall aes256_cbc_decrypt, &rbp+.context, &rbp+.iv, rdx, rax, r14
-    ; Leave no key on the stack.
     ccall memset, &rbp+.context, 0, AES_CTX
-    ; The last byte says how many bytes of padding there are, each the same.
     mov rax, [r13+Buf.ptr]
     movzx ecx, byte [rax+r14-1]
     test ecx, ecx
@@ -430,8 +398,6 @@ proc steam_decrypt
     done
 endproc
 
-; unzip_(data, length, most, out) -> Err. Append to `out` the one file of a
-; ZIP container, or its first `most` bytes (-1 for all of it).
 proc unzip_
     lvar .zip, Zip_size
     lvar .entry, ZipEntry_size
@@ -442,12 +408,12 @@ proc unzip_
     ccall zip_open, rdi, rsi, &rbp+.zip
     test rax, rax
     jnz .end
-    xor ebx, ebx                    ; how many files it has
+    xor ebx, ebx
 .next:
     ccall zip_next, &rbp+.zip, &rbp+.entry
     test rax, rax
     jz .usable
-    ccall err_free, rax             ; an entry that cannot be read is no file
+    ccall err_free, rax
     jmp .next
 .usable:
     test rdx, rdx
@@ -472,12 +438,9 @@ proc unzip_
     done
 endproc
 
-; zstd_decode_(frame, length, size, out) -> Err. Append what the zstd frame
-; unpacks to, but no more than size + 1 bytes of it: enough to tell that it
-; is too long.
 proc zstd_decode_
-    lvar .in, 24                    ; ZSTD_inBuffer: source, size, position
-    lvar .out, 24                   ; ZSTD_outBuffer: the same for the output
+    lvar .in, 24
+    lvar .out, 24
     frame rbx, r12, r13, r14
     mov [rbp+.in], rdi
     mov [rbp+.in+8], rsi
@@ -500,10 +463,10 @@ proc zstd_decode_
     test eax, eax
     jnz .failed
     test r14, r14
-    jz .unpacked                    ; the frame is at its end
+    jz .unpacked
     mov rax, [rbp+.out+16]
     cmp rax, [rbp+.out+8]
-    jae .unpacked                   ; as much as is wanted
+    jae .unpacked
     mov rax, [rbp+.in+16]
     cmp rax, [rbp+.in+8]
     jb .more
@@ -529,13 +492,9 @@ proc zstd_decode_
 .short: db "the frame is cut short", 0
 endproc
 
-; lzma_decode_(data, length, size, out) -> Err. Append the `size` bytes that
-; an LZMA stream unpacks to. The data is the five bytes that say how it was
-; packed, then the stream; Steam drops the size that a .lzma file has
-; between them.
 proc lzma_decode_
     lvar .stream, LZMA_STREAM_SIZE
-    lvar .filters, 32               ; two lzma_filter: an ID and its options
+    lvar .filters, 32
     frame rbx, r12, r13, r14, r15
     mov r12, rdi
     mov r13, rsi
@@ -547,7 +506,7 @@ proc lzma_decode_
     mov rax, LZMA_FILTER_LZMA1
     mov [rbp+.filters], rax
     mov qword [rbp+.filters+8], 0
-    mov qword [rbp+.filters+16], -1 ; the end of the list
+    mov qword [rbp+.filters+16], LZMA_VLI_UNKNOWN
     mov qword [rbp+.filters+24], 0
     ccall lzma_properties_decode, &rbp+.filters, 0, r12, 5
     test eax, eax
@@ -576,9 +535,9 @@ proc lzma_decode_
     lea rax, [r13-5]
     mov [rbp+.stream+LZMA_AVAIL_IN], rax
 .more:
-    ccall lzma_code, &rbp+.stream, 3    ; LZMA_FINISH: this is all the input
+    ccall lzma_code, &rbp+.stream, LZMA_FINISH
     mov r15d, eax
-    cmp eax, 1                      ; the stream says it ends here
+    cmp eax, LZMA_STREAM_END
     je .unpacked
     test eax, eax
     jnz .ended
@@ -601,12 +560,12 @@ proc lzma_decode_
     ccall free, [rbp+.filters+8]
 .failed_words:
     lea rax, [.memory]
-    cmp r15d, 5
+    cmp r15d, LZMA_MEM_ERROR
     je .worded
-    cmp r15d, 6
+    cmp r15d, LZMA_MEMLIMIT_ERROR
     je .worded
     lea rax, [.short]
-    cmp r15d, 10
+    cmp r15d, LZMA_BUF_ERROR
     je .worded
     lea rax, [.corrupt]
 .worded:
@@ -621,10 +580,6 @@ proc lzma_decode_
 .corrupt: db "the stream is damaged", 0
 endproc
 
-; decompress(data, length, size, out) -> Err. Unpack a decrypted chunk:
-; `VSZa` zstd, `VZa` LZMA, or a ZIP container. `out` is cleared, then holds
-; the content, which has to be `size` bytes with the checksum the container
-; gives.
 proc decompress
     lvar .crc
     lvar .declared
@@ -712,8 +667,6 @@ proc decompress
     done
 endproc
 
-; decode_chunk(data, length, key, chunk, out) -> Err. Turn a downloaded
-; chunk into its verified plain content, in `out`.
 proc decode_chunk
     lvar .plain, Buf_size
     lvar .digest, 24
@@ -753,11 +706,6 @@ proc decode_chunk
     jmp .out
 endproc
 
-; ---------------------------------------------------------------------------
-; Protobuf
-
-; pb_next_(&cursor, end, field) -> Err. Read the field at the cursor and
-; move the cursor past it. At the end, the field's number is 0.
 proc pb_next_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -774,7 +722,7 @@ proc pb_next_
     call .varint
     test ecx, ecx
     jnz .varint_failed
-    mov r9, rax                     ; the tag: the field's number, and how its value is written
+    mov r9, rax
     shr rax, 3
     jz .field
     mov rdx, rax
@@ -844,8 +792,6 @@ proc pb_next_
     ccall err_make, 0, "invalid protobuf field"
     done
 
-; The varint at rsi, which may not pass r12 -> rax, with rsi after it.
-; ecx: 0, or 1 if the data ends first, or 2 if it is longer than ten bytes.
 .varint:
     xor eax, eax
     xor ecx, ecx
@@ -873,10 +819,6 @@ proc pb_next_
     ret
 endproc
 
-; pb_scan_(data, length, slots, highest, counted) -> rax: Err; rdx: how
-; many fields have the number `counted`. Read a whole message, and put the
-; first field of each number up to `highest` in its PbSlot; a number the
-; message does not have gets zeros. `highest` is 62 at most.
 proc pb_scan_
     lvar .cursor
     lvar .field, PbField_size
@@ -924,12 +866,6 @@ proc pb_scan_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The .lua file
-
-; lua_arg_(start, end, index) -> rax: the start of the argument at `index`
-; of a call's arguments, which commas separate; rdx: its end. Without the
-; white space around it. rax is 0 if there are not that many.
 lua_arg_:
     mov rcx, rdi
 .arg:
@@ -958,7 +894,6 @@ lua_arg_:
     xor eax, eax
     ret
 
-; lua_key_(lua, id) -> the 32 bytes of the depot's key, or 0.
 public lua_key_
 lua_key_:
     mov rax, [rdi+Lua.keys+Buf.ptr]
@@ -978,7 +913,6 @@ lua_key_:
     xor eax, eax
     ret
 
-; lua_name_(lua, id) -> the comment naming the depot, or 0.
 public lua_name_
 lua_name_:
     mov rax, [rdi+Lua.names+Buf.ptr]
@@ -998,10 +932,6 @@ lua_name_:
     xor eax, eax
     ret
 
-; lua_app(lua, depots, count, &id, &name) -> 1 if the file names an app.
-; The app and its name: the first ID the file adds that is not one of
-; `depots`, an array of pointers to Depot. The app's line may carry a key
-; like a depot's, so only a manifest tells the two apart.
 public lua_app
 lua_app:
     mov r9, [rdi+Lua.added+Buf.ptr]
@@ -1031,7 +961,6 @@ lua_app:
     xor eax, eax
     ret
 
-; lua_free(lua): free what parse_lua allocated outside the arena.
 proc lua_free
     frame rbx
     mov rbx, rdi
@@ -1041,14 +970,8 @@ proc lua_free
     done
 endproc
 
-; parse_lua(text, length, lua, arena): read depot keys from lines like
-; `addappid(2862861, 1, "<64 hex digits>")`, and every ID added, one of
-; which is the app: `addappid(2862860)`, with or without a key. Comments
-; after those calls name the app or depot, and a `-- Build: ...` comment
-; gives the build; both are optional. `lua` is filled in from nothing; its
-; text goes in the arena, and lua_free frees the rest.
 proc parse_lua
-    lvar .next                      ; where the line after this one starts
+    lvar .next
     lvar .code_end
     lvar .comment
     lvar .comment_len
@@ -1056,7 +979,7 @@ proc parse_lua
     lvar .id
     lvar .name
     lvar .key, 32
-    lvar .depot, 32                 ; "Depot <id>"
+    lvar .depot, 32
     frame rbx, r12, r13, r14, r15
     mov rbx, rdx
     mov r12, rdi
@@ -1083,7 +1006,6 @@ proc parse_lua
     jne .split
     dec r15
 .split:
-    ; The code, and after `--` a comment.
     mov [rbp+.code_end], r15
     mov qword [rbp+.comment_len], 0
     mov rsi, r15
@@ -1098,7 +1020,6 @@ proc parse_lua
     mov [rbp+.comment], rax
     sub rdx, rax
     mov [rbp+.comment_len], rdx
-    ; The first `Build:` comment is the build.
     cmp rdx, 6
     jb .call
     cmp dword [rax], 'Buil'
@@ -1114,7 +1035,6 @@ proc parse_lua
     ccall arena_dup, r14, rax, rdx
     mov [rbx+Lua.build], rax
 
-    ; Each `addappid(` in the code, with what follows it up to the next one.
 .call:
     mov rsi, [rbp+.code_end]
     sub rsi, r12
@@ -1130,7 +1050,6 @@ proc parse_lua
     jnz .piece
     mov rax, [rbp+.code_end]
 .piece:
-    ; Its arguments end at the bracket, if it has one.
     mov r15, rax
     mov rdx, rax
     sub rdx, r12
@@ -1143,8 +1062,6 @@ proc parse_lua
     ccall parse_u32, rax, rdx, &rbp+.id
     test eax, eax
     jz .call
-    ; The comment names what is added. Some generators label each depot
-    ; with just "Depot <id>", which says nothing the ID does not.
     mov qword [rbp+.name], 0
     mov r15, [rbp+.comment_len]
     test r15, r15
@@ -1165,7 +1082,6 @@ proc parse_lua
     mov [rax+LuaAdded.id], rcx
     mov rcx, [rbp+.name]
     mov [rax+LuaAdded.name], rcx
-    ; A third argument that is 64 hex digits, in quotes or not, is a key.
     ccall lua_arg_, r12, [rbp+.args_end], 2
     test rax, rax
     jz .call
@@ -1208,7 +1124,6 @@ proc parse_lua
     movdqu xmm1, [rbp+.key+16]
     movdqu [rax], xmm0
     movdqu [rax+16], xmm1
-    ; Only a line with a key names a depot.
     cmp qword [rbp+.name], 0
     je .call
     mov rax, [rbx+Lua.names+Buf.ptr]
@@ -1237,10 +1152,6 @@ proc parse_lua
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Manifests
-
-; For qsort: chunks by where they go in their file.
 chunk_by_offset_:
     mov rax, [rdi+Chunk.offset]
     cmp rax, [rsi+Chunk.offset]
@@ -1251,10 +1162,9 @@ chunk_by_offset_:
     sub eax, ecx
     ret
 
-; For qsort: records by their first 8 bytes, the app.
 record_by_app_:
-    mov rax, [rdi]
-    cmp rax, [rsi]
+    mov rax, [rdi+PackRecord.app]
+    cmp rax, [rsi+PackRecord.app]
     seta al
     setb cl
     movzx eax, al
@@ -1262,20 +1172,15 @@ record_by_app_:
     sub eax, ecx
     ret
 
-; parse_manifest(data, length, lua, warnings, arena, &depot) -> Err. Parse
-; a raw or ZIP-wrapped manifest into a Depot in the arena. `depot` is 0
-; when `lua` has no key for the manifest's depot. Symbolic links are
-; skipped, each with a warning: a C string in the arena, appended to the
-; Buf `warnings`.
 proc parse_manifest
     lvar .unzipped, Buf_size
     lvar .name, Buf_size
     lvar .base64, Buf_size
     lvar .slots, 8 * PbSlot_size
     lvar .field, PbField_size
-    lvar .cursor                    ; in the payload
+    lvar .cursor
     lvar .end
-    lvar .map_cursor                ; in the mapping of one file
+    lvar .map_cursor
     lvar .map_end
     lvar .payload
     lvar .payload_len
@@ -1322,7 +1227,6 @@ proc parse_manifest
     mov r12, [rbp+.unzipped+Buf.ptr]
     mov r13, [rbp+.unzipped+Buf.len]
 
-    ; Sections, each a magic number, a length and that many bytes.
 .sections:
     cmp r13, 4
     jb .truncated
@@ -1355,8 +1259,6 @@ proc parse_manifest
     cmp qword [rbp+.metadata], 0
     je .incomplete
 
-    ; The metadata: the depot, the manifest, when it was made, and whether
-    ; the file names are encrypted.
     ccall pb_scan_, [rbp+.metadata], [rbp+.metadata_len], &rbp+.slots, 4, 0
     test rax, rax
     jnz .fail
@@ -1380,7 +1282,7 @@ proc parse_manifest
 .logged:
     ccall lua_key_, [rbp+.lua], r12
     test rax, rax
-    jz .out                         ; no key: no depot, and no error
+    jz .out
     mov [rbp+.key], rax
 
     ccall arena_zalloc, rbx, Depot_size
@@ -1400,8 +1302,6 @@ proc parse_manifest
     movdqu [r14+Depot.key], xmm0
     movdqu [r14+Depot.key+16], xmm1
 
-    ; The payload: a mapping for each file and folder. Read it all once, to
-    ; find any damage before anything is made of it and to count them.
     ccall pb_scan_, [rbp+.payload], [rbp+.payload_len], &rbp+.slots, 0, 1
     test rax, rax
     jnz .fail
@@ -1432,8 +1332,6 @@ proc parse_manifest
     jnz .fail
     mov [rbp+.nchunks], rdx
 
-    ; The name: as it is, or encrypted with the depot key and then written
-    ; in base64.
     mov r12, [rbp+.slots+1*PbSlot_size+PbSlot.ptr]
     mov r13, [rbp+.slots+1*PbSlot_size+PbSlot.len]
     cmp qword [rbp+.encrypted], 0
@@ -1466,7 +1364,6 @@ proc parse_manifest
     ccall utf8_valid_, [rbp+.name+Buf.ptr], [rbp+.name+Buf.len]
     test eax, eax
     jz .not_utf8
-    ; Windows wrote the names; here they have `/`.
     mov rax, [rbp+.name+Buf.ptr]
     mov rcx, [rbp+.name+Buf.len]
 .slash:
@@ -1488,8 +1385,6 @@ proc parse_manifest
     ccall buf_push8, [rbp+.warnings], rax
     jmp .mapping
 .file:
-    ; A name is a C string from here on, so one with a 0 in it would be
-    ; taken for the part before it.
     ccall memchr, [rbp+.name+Buf.ptr], 0, [rbp+.name+Buf.len]
     test rax, rax
     jnz .unsafe
@@ -1530,7 +1425,6 @@ proc parse_manifest
     imul rdi, rdi, Chunk_size
     add rdi, [r15+Entry.chunks]
     inc qword [rbp+.filled]
-    ; A SHA-1 of any other length stays all zero, which no chunk may have.
     cmp qword [rbp+.slots+1*PbSlot_size+PbSlot.len], 20
     jne .sha_done
     mov rsi, [rbp+.slots+1*PbSlot_size+PbSlot.ptr]
@@ -1559,7 +1453,6 @@ proc parse_manifest
     inc qword [rbp+.folders]
     jmp .entry_done
 .layout:
-    ; The chunks of a file cover it exactly, one after another.
     xor edx, edx
     mov rsi, [r15+Entry.chunks]
     mov ecx, [r15+Entry.nchunks]
@@ -1636,18 +1529,12 @@ proc parse_manifest
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Packages
-
-; package_ref(package) -> package, with one more owner.
 public package_ref
 package_ref:
     lock inc qword [rdi+Package.refs]
     mov rax, rdi
     ret
 
-; package_release(package): one owner fewer; the last frees it, and lets
-; go of the package it shares depots with, if it is a selection of one.
 proc package_release
     frame rbx, r12
     mov rbx, rdi
@@ -1665,10 +1552,6 @@ proc package_release
     done
 endproc
 
-; package_select(package, ids, count, keep) -> a new Package holding only
-; the depots whose IDs are in `ids`, an array of 32-bit numbers (keep = 1),
-; or only those whose IDs are not (keep = 0). It shares the depots and
-; everything else with `package`, which it keeps alive.
 proc package_select
     frame rbx, r12, r13, r14, r15
     mov r12, rdi
@@ -1684,8 +1567,10 @@ proc package_select
     mov qword [rbx+Package.refs], 1
     lock inc qword [r12+Package.refs]
     mov [rbx+Package.parent], r12
-    mov rax, [r12+Package.has_app]  ; and the app, beside it
-    mov [rbx+Package.has_app], rax
+    mov eax, [r12+Package.has_app]
+    mov [rbx+Package.has_app], eax
+    mov eax, [r12+Package.app]
+    mov [rbx+Package.app], eax
     mov rax, [r12+Package.app_name]
     mov [rbx+Package.app_name], rax
     mov rax, [r12+Package.build]
@@ -1704,7 +1589,7 @@ proc package_select
     mov [rbx+Package.depots], rax
     mov rsi, [r12+Package.depots]
     mov rdi, [r12+Package.ndepots]
-    xor ecx, ecx                    ; how many are kept
+    xor ecx, ecx
 .depot:
     test rdi, rdi
     jz .end
@@ -1712,7 +1597,7 @@ proc package_select
     mov r8, [rsi]
     add rsi, 8
     mov r9d, [r8+Depot.id]
-    xor edx, edx                    ; whether it is listed
+    xor edx, edx
     xor r10d, r10d
 .listed:
     cmp r10, r14
@@ -1733,9 +1618,6 @@ proc package_select
     done
 endproc
 
-; package_build_id(package, &id) -> 1 if the package has a build ID: the
-; digits that start the .lua file's build comment, as in
-; "26326013 (public branch)".
 public package_build_id
 package_build_id:
     mov rax, [rdi+Package.build]
@@ -1760,8 +1642,6 @@ package_build_id:
     xor eax, eax
     ret
 
-; read_package(path, &package) -> Err. Read a package zip holding a .lua
-; file with depot keys and the depots' .manifest files.
 proc read_package
     lvar .out
     lvar .err
@@ -1772,20 +1652,19 @@ proc read_package
     lvar .zip, Zip_size
     lvar .entry, ZipEntry_size
     lvar .lua, Lua_size
-    lvar .data, Buf_size            ; the package
-    lvar .lua_text, Buf_size        ; its .lua files, one after another
-    lvar .manifests, Buf_size       ; PackManifest
-    lvar .records, Buf_size         ; PackRecord
-    lvar .depots, Buf_size          ; pointers to Depot
-    lvar .warnings, Buf_size        ; C strings
-    lvar .name, Buf_size            ; an entry's name; a line
-    lvar .tmp, Buf_size             ; an entry's content; a line for the log
+    lvar .data, Buf_size
+    lvar .lua_text, Buf_size
+    lvar .manifests, Buf_size
+    lvar .records, Buf_size
+    lvar .depots, Buf_size
+    lvar .warnings, Buf_size
+    lvar .name, Buf_size
+    lvar .tmp, Buf_size
     frame rbx, r12, r13, r14, r15
     mov r12, rdi
     mov r13, rsi
-    ; Every local starts as 0: the lowest is the last declared.
-    lea rdi, [rbp+.tmp]
-    mov ecx, (-.tmp) / 8
+    lea rdi, [rbp-%$loff]
+    mov ecx, %$loff / 8
     xor eax, eax
     rep stosq
     mov [rbp+.out], r13
@@ -1816,7 +1695,6 @@ proc read_package
     jnz .damaged
     test rdx, rdx
     jz .entries_done
-    ; Its name, in small letters. Only how it ends matters.
     ccall buf_clear, &rbp+.name
     ccall buf_put, &rbp+.name, [rbp+.entry+ZipEntry.name], [rbp+.entry+ZipEntry.namelen]
     ccall lower_ascii, [rbp+.name+Buf.ptr]
@@ -1858,11 +1736,10 @@ proc read_package
     mov [rax+PackManifest.data], rcx
     mov rcx, [rbp+.tmp+Buf.len]
     mov [rax+PackManifest.len], rcx
-    empty_buf rbp+.tmp              ; the list has its memory now
+    empty_buf rbp+.tmp
     jmp .next_entry
 
 .not_manifest:
-    ; appinfo/<appid>.json: Steam's record of an app, as the mirror answers.
     cmp r14, 13
     jbe .next_entry
     cmp dword [r13], 'appi'
@@ -1884,7 +1761,6 @@ proc read_package
     jz .not_text
     ccall arena_dup, &rbx+Package.arena, [rbp+.tmp+Buf.ptr], [rbp+.tmp+Buf.len]
     mov r15, rax
-    ; A later record of the same app replaces an earlier one.
     mov rax, [rbp+.records+Buf.ptr]
     mov rcx, [rbp+.records+Buf.len]
     add rcx, rax
@@ -1905,7 +1781,6 @@ proc read_package
     jmp .next_entry
 
 .entries_done:
-    ; The .lua file goes into the log, without its keys.
     mov r13, [rbp+.lua_text+Buf.ptr]
     mov r14, r13
     add r14, [rbp+.lua_text+Buf.len]
@@ -1935,7 +1810,6 @@ proc read_package
     jmp .lua_line
 .lua_logged:
     ccall parse_lua, [rbp+.lua_text+Buf.ptr], [rbp+.lua_text+Buf.len], &rbp+.lua, &rbx+Package.arena
-    ; What it gave: the build, and which depots have keys.
     ccall buf_clear, &rbp+.tmp
     cmp qword [rbp+.lua+Lua.build], 0
     je .no_build
@@ -1976,7 +1850,6 @@ proc read_package
     mov rax, [rbp+.lua+Lua.build]
     mov [rbx+Package.build], rax
 
-    ; Each manifest whose depot has a key is a depot of the package.
     xor r13d, r13d
 .manifest:
     cmp r13, [rbp+.manifests+Buf.len]
@@ -2018,7 +1891,6 @@ proc read_package
     jmp .manifest
 
 .manifests_done:
-    ; The app: the first ID the .lua file adds that is not a depot here.
     mov rax, [rbp+.depots+Buf.len]
     shr rax, 3
     ccall lua_app, &rbp+.lua, [rbp+.depots+Buf.ptr], rax, &rbp+.app, &rbp+.app_name
@@ -2048,7 +1920,6 @@ proc read_package
     cmp qword [rbp+.depots+Buf.len], 0
     je .no_depots
 
-    ; The lists move into the package's arena.
     ccall arena_dup, &rbx+Package.arena, [rbp+.depots+Buf.ptr], [rbp+.depots+Buf.len]
     mov [rbx+Package.depots], rax
     mov rax, [rbp+.depots+Buf.len]

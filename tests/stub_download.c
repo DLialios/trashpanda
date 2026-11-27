@@ -1,19 +1,9 @@
-// Stand-ins for src/download.asm, so that the window (src/gui*.asm) can be
-// linked and tried apart from the download engine, with no network.
-//
-// A check really looks at the folder: a chunk counts as there if the file
-// holds its bytes (its SHA-1, by src/crypto.asm). A download fetches
-// nothing: it shows the numbers the test sets and runs until it is paused.
-// The `stub` variables script the rest.
-//
-// A test includes this file, to have the layouts below and the script.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-// The layouts of src/rt.inc and src/defs.inc, as C sees them.
 #include <stddef.h>
 
 typedef struct { char *ptr; size_t len, cap; } Buf;
@@ -39,16 +29,15 @@ typedef struct { uint64_t files, bytes, fetched, reused, paused; void *on_disk; 
 typedef struct { uint32_t has_speed, has_left; double speed, left; } Rates;
 
 struct Stub {
-    int scripted;                   // show the numbers below rather than what the folder holds
+    int scripted;
     uint64_t total, done, fetched, received, elsewhere;
     uint32_t local, update;
-    int hold;                       // a check does not end until it is stopped
-    const char *fail;               // a check or a download fails, with these words as the cause
-    Rates rates;                    // what the meter says
-    // What happened.
+    int hold;
+    const char *fail;
+    Rates rates;
     int checks, downloads;
-    int last_previous;              // the last check or download was given an earlier check
-    int live_on_disk;               // OnDisk records not yet released
+    int last_previous;
+    int live_on_disk;
 };
 
 
@@ -82,7 +71,6 @@ static void *ondisk_new(void) {
     return on_disk;
 }
 
-// How much of the package is in the folder, chunk by chunk.
 static void look(Package *package, const char *output, uint64_t *total, uint64_t *done) {
     *total = *done = 0;
     for (uint64_t d = 0; d < package->ndepots; d++) {
@@ -142,14 +130,12 @@ Err *download_run(Package *package, const char *output, size_t jobs, void *previ
     memset(summary, 0, sizeof *summary);
     show(progress, package, output);
     if (stub.fail) return err_make(err_make(NULL, "%s", stub.fail), "giving up after 20 chunks failed to download");
-    // Fetch nothing, until paused.
     while (!progress->stop) nap(5);
     summary->paused = 1;
     summary->on_disk = ondisk_new();
     return NULL;
 }
 
-// The meter: whatever the test says the rates are.
 void meter_update(void *meter, Progress *progress, uint64_t now, Rates *rates) {
     (void)meter, (void)progress, (void)now;
     *rates = stub.rates;

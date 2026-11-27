@@ -1,15 +1,14 @@
-; crypto.asm - SHA-1, AES-256 decryption, CRC-32 and Steam's Adler-32.
-;
-; SHA-1 uses the processor's SHA instructions where it has them, and plain
-; instructions where it does not. AES needs the processor's AES
-; instructions; aes_available says whether it has them.
-
 %define MODULE_CRYPTO
 %include "rt.inc"
 
+CPUID_1_ECX_SSSE3   equ 9
+CPUID_1_ECX_SSE41   equ 19
+CPUID_1_ECX_AES     equ 25
+CPUID_7_EBX_SHA     equ 29
+
 section .bss
     align 64
-crc_table:      resd 8 * 256        ; slicing by 8
+crc_table:      resd 8 * 256
 aes_ok:         resd 1
 sha_ok:         resd 1
 
@@ -21,15 +20,13 @@ sha_init:       dd 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0
 
 section .text
 
-; crypto_init(): look at what the processor can do, and build the CRC
-; table. Call it once, before any thread uses this file.
 proc crypto_init
     frame rbx, r12
     mov eax, 1
     cpuid
     mov r12d, ecx
     xor eax, eax
-    bt r12d, 25                     ; AES
+    bt r12d, CPUID_1_ECX_AES
     setc al
     mov [aes_ok], eax
     ; SHA needs SSSE3 and SSE4.1 as well, for the shuffles around it.
@@ -43,17 +40,16 @@ proc crypto_init
     cpuid
 .no_leaf:
     xor eax, eax
-    bt ebx, 29                      ; SHA
+    bt ebx, CPUID_7_EBX_SHA
     setc al
-    bt r12d, 9                      ; SSSE3
+    bt r12d, CPUID_1_ECX_SSSE3
     setc cl
     and al, cl
-    bt r12d, 19                     ; SSE4.1
+    bt r12d, CPUID_1_ECX_SSE41
     setc cl
     and al, cl
     mov [sha_ok], eax
 
-    ; The table for one byte at a time...
     lea rdi, [crc_table]
     xor ecx, ecx
 .entry:
@@ -70,7 +66,6 @@ proc crypto_init
     inc ecx
     cmp ecx, 256
     jb .entry
-    ; ...and from it, those for the seven bytes after.
     xor ecx, ecx
 .slice:
     mov eax, [rdi+rcx*4]
@@ -84,22 +79,16 @@ proc crypto_init
     done
 endproc
 
-; aes_available() -> whether this processor can decrypt.
 public aes_available
 aes_available:
     mov eax, [aes_ok]
     ret
 
-; crypto_use_sha_instructions(on): for tests, to try both ways of SHA-1.
 public crypto_use_sha_instructions
 crypto_use_sha_instructions:
     mov [sha_ok], edi
     ret
 
-; ---------------------------------------------------------------------------
-; SHA-1
-
-; sha1(data, length, digest): write the 20-byte SHA-1 of the data.
 proc sha1
     lvar .state, 24
     lvar .last, 128
@@ -111,13 +100,11 @@ proc sha1
     movdqu [rbp+.state], xmm0
     mov eax, [sha_init+16]
     mov [rbp+.state+16], eax
-    ; Whole blocks straight from the data.
     mov rdx, r12
     shr rdx, 6
     jz .tail
     ccall sha1_blocks_, &rbp+.state, rbx, rdx
 .tail:
-    ; What is left, the 0x80, zeros, and the length in bits.
     mov r14, r12
     and r14, 63
     mov rsi, r12
@@ -164,12 +151,10 @@ proc sha1
     done
 endproc
 
-; sha1_blocks_(state, data, blocks)
 sha1_blocks_:
     cmp dword [sha_ok], 0
     je sha1_blocks_plain_
 
-; With the SHA instructions, four rounds at a time.
 %define ABCD xmm0
 %define E0   xmm1
 %define E1   xmm2
@@ -179,7 +164,6 @@ sha1_blocks_:
 %define MSG3 xmm6
 %define FLIP xmm7
 
-; Rounds 4g to 4g+3, for g from 4 to 16.
 %macro sha_quad 1
     %assign %%g %1
     %if %%g % 2 == 0
@@ -210,7 +194,6 @@ sha1_blocks_:
 .block:
     movdqu [rsp], E0
     movdqu [rsp+16], ABCD
-    ; Rounds 0 to 15 take the message in.
     movdqu MSG0, [rsi]
     pshufb MSG0, FLIP
     paddd E0, MSG0
@@ -237,13 +220,11 @@ sha1_blocks_:
     sha1rnds4 ABCD, E1, 0
     sha1msg1 MSG2, MSG3
     pxor MSG1, MSG3
-    ; Rounds 16 to 67 each make the message for those after.
 %assign g 4
 %rep 13
     sha_quad g
     %assign g g + 1
 %endrep
-    ; Rounds 68 to 79 need less and less of it.
     sha1nexte E1, MSG1
     movdqa E0, ABCD
     sha1msg2 MSG2, MSG1
@@ -269,7 +250,6 @@ sha1_blocks_:
     add rsp, 40
     ret
 
-; Without them: the 80 words of the message, then 80 rounds.
 sha1_blocks_plain_:
     push rbx
     push r12
@@ -297,16 +277,16 @@ sha1_blocks_plain_:
     inc ecx
     cmp ecx, 80
     jb .expand
-    mov r8d, [rdi]                  ; a
-    mov r9d, [rdi+4]                ; b
-    mov r10d, [rdi+8]               ; c
-    mov r11d, [rdi+12]              ; d
-    mov r12d, [rdi+16]              ; e
+    mov r8d, [rdi]
+    mov r9d, [rdi+4]
+    mov r10d, [rdi+8]
+    mov r11d, [rdi+12]
+    mov r12d, [rdi+16]
     xor ecx, ecx
 .round:
     cmp ecx, 20
     jae .f2
-    mov eax, r10d                   ; (b & c) | (~b & d)
+    mov eax, r10d
     xor eax, r11d
     and eax, r9d
     xor eax, r11d
@@ -315,7 +295,7 @@ sha1_blocks_plain_:
 .f2:
     cmp ecx, 40
     jae .f3
-    mov eax, r9d                    ; b ^ c ^ d
+    mov eax, r9d
     xor eax, r10d
     xor eax, r11d
     mov ebx, 0x6ed9eba1
@@ -323,7 +303,7 @@ sha1_blocks_plain_:
 .f3:
     cmp ecx, 60
     jae .f4
-    mov eax, r9d                    ; (b & c) | (b & d) | (c & d)
+    mov eax, r9d
     or eax, r10d
     and eax, r11d
     mov r13d, r9d
@@ -368,17 +348,11 @@ sha1_blocks_plain_:
     pop rbx
     ret
 
-; ---------------------------------------------------------------------------
-; AES-256
+AES_CTX equ 240
 
-AES_CTX equ 240                     ; 15 round keys, in the order decryption uses them
-
-; aes256_decrypt_init(context, key): make the round keys for decrypting
-; with a 32-byte key. The context is AES_CTX bytes.
 public aes256_decrypt_init
 aes256_decrypt_init:
     sub rsp, 248
-    ; The keys for encrypting, at rsp.
     movdqu xmm1, [rsi]
     movdqu xmm3, [rsi+16]
     movdqu [rsp], xmm1
@@ -413,7 +387,6 @@ aes256_decrypt_init:
     %assign round round + 2
     %assign rcon rcon * 2
 %endrep
-    ; Decrypting uses them last to first, the middle ones transformed.
     movdqu xmm0, [rsp+14*16]
     movdqu [rdi], xmm0
 %assign round 1
@@ -425,7 +398,6 @@ aes256_decrypt_init:
 %endrep
     movdqu xmm0, [rsp]
     movdqu [rdi+14*16], xmm0
-    ; Leave no key on the stack.
     pxor xmm0, xmm0
 %assign round 0
 %rep 15
@@ -435,7 +407,6 @@ aes256_decrypt_init:
     add rsp, 248
     ret
 
-; aes256_decrypt_block(context, block): decrypt 16 bytes in place.
 public aes256_decrypt_block
 aes256_decrypt_block:
     movdqu xmm8, [rdi]
@@ -452,13 +423,9 @@ aes256_decrypt_block:
     movdqu [rsi], xmm0
     ret
 
-; aes256_cbc_decrypt(context, iv, source, destination, length): decrypt
-; whole 16-byte blocks in CBC mode. Source and destination may be the same.
-; Four blocks go through the rounds together where there are four.
 public aes256_cbc_decrypt
 aes256_cbc_decrypt:
-    movdqu xmm15, [rsi]             ; the block before, encrypted
-    ; The round keys, in registers.
+    movdqu xmm15, [rsi]
     movdqu xmm8, [rdi]
     movdqu xmm9, [rdi+14*16]
 .four:
@@ -525,10 +492,6 @@ aes256_cbc_decrypt:
 .end:
     ret
 
-; ---------------------------------------------------------------------------
-; Checksums
-
-; crc32_ieee(data, length) -> the CRC-32 that zip and Steam's containers use.
 public crc32_ieee
 crc32_ieee:
     push rbx
@@ -538,7 +501,7 @@ crc32_ieee:
     cmp rsi, 8
     jb .bytes
     mov rdx, [rdi]
-    xor rdx, rax                    ; the CRC goes into the first four bytes
+    xor rdx, rax
     movzx ecx, dl
     mov eax, [r8+rcx*4+7*1024]
     movzx ecx, dh
@@ -577,14 +540,12 @@ crc32_ieee:
     ret
 
 ADLER_MOD   equ 65521
-ADLER_BLOCK equ 5552                ; the most bytes whose sums cannot overflow
+ADLER_BLOCK equ 5552
 
-; adler0(data, length) -> the checksum a manifest gives for each chunk:
-; Adler-32, but starting from 0 rather than 1.
 public adler0
 adler0:
-    xor eax, eax                    ; a
-    xor ecx, ecx                    ; b
+    xor eax, eax
+    xor ecx, ecx
     mov r9d, ADLER_MOD
 .block:
     test rsi, rsi

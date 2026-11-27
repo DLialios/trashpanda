@@ -1,27 +1,18 @@
-; log.asm - the session log: a detailed, timestamped record of what the
-; program did, written for whoever (or whatever) debugs it rather than for
-; its users. People see short messages; the log keeps the whole story,
-; including the full chain of every error. Depot keys are never written to it.
-
 %define MODULE_LOG
 %include "defs.inc"
 
-; The most lines the session log holds, a few megabytes. A download on a bad
-; connection logs every failed request, so without a limit it could grow by
-; hundreds of megabytes.
 LOG_LIMIT equ 20000
 
 section .bss
     align 8
 log_mutex:      resb MUTEX_SIZE
-log_lines:      resb Buf_size       ; C strings
-log_head:       resq 1              ; how many lines at the start are always kept
-log_dropped:    resq 1              ; how many lines were dropped after those
-log_began:      resq 1              ; now_ns() at the first line, plus 1
+log_lines:      resb Buf_size
+log_head:       resq 1
+log_dropped:    resq 1
+log_began:      resq 1
 
 section .text
 
-; log_write(text): add a line, stamped with the seconds since the log began.
 proc log_write
     lvar .line, Buf_size
     frame rbx, r12, r13
@@ -44,8 +35,6 @@ proc log_write
     divsd xmm0, [.billion]
     movq rdx, xmm0
     ccall buf_fmt, &rbp+.line, "%10.3f  ", rdx
-    ; Later lines of a long entry are indented, so that every entry starts
-    ; with its time.
 .part:
     ccall strchr, rbx, 10
     test rax, rax
@@ -68,9 +57,6 @@ proc log_write
 .billion: dq 1000000000.0
 endproc
 
-; log_push_(line): add a line the log now owns. Past the limit, the oldest
-; lines after the first tenth are dropped, a quarter at once, so that a long
-; log keeps how the session began and how it is going.
 proc log_push_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -99,7 +85,6 @@ proc log_push_
     done
 endproc
 
-; log_fmt(format, ...): log_write of the formatted text.
 proc log_fmt
     va_enter 1
     lvar .line, Buf_size
@@ -116,8 +101,6 @@ proc log_fmt
     done
 endproc
 
-; log_text(buf): append the lines, each ending in a line break, with a note
-; where any were dropped.
 proc log_text
     frame rbx, r12, r13
     mov rbx, rdi
@@ -144,7 +127,6 @@ proc log_text
     done
 endproc
 
-; log_save(path) -> Err. Save the whole log to a file.
 proc log_save
     lvar .text, Buf_size
     frame rbx, r12
@@ -161,8 +143,6 @@ proc log_save
     done
 endproc
 
-; log_start(mode, argc, argv): begin the log with what program this is and
-; how it was started.
 proc log_start
     lvar .text, Buf_size
     lvar .path, 4096
@@ -223,9 +203,6 @@ proc log_start
     done
 endproc
 
-; log_brief(buf, err): append what went wrong, in a few words for people:
-; the outermost description of the error, and its cause if that is a common
-; one. The log keeps the rest.
 proc log_brief
     lvar .start
     frame rbx, r12
@@ -249,7 +226,6 @@ proc log_brief
     je .network
     cmp eax, ERR_IO
     jne .cause
-    ; An operating system error, in the words Rust has for its kind.
     mov eax, [r12+Err.code]
     lea rsi, [.kinds]
 .kind:
@@ -294,7 +270,6 @@ proc log_brief
 .s_timeout: db "the connection timed out", 0
 .s_connect: db "could not connect; check the internet connection", 0
 .s_network: db "a network error", 0
-; errno, then the words; 255 ends the list and matches any other.
 .kinds:
     db 2, "it does not exist", 0
     db 13, "permission denied", 0
@@ -319,14 +294,11 @@ proc log_brief
     db 255, "uncategorized error", 0
 endproc
 
-; log_redact_keys(buf, text): append text with every run of exactly 64 hex
-; digits, a depot key, replaced by <key>.
 proc log_redact_keys
     frame rbx, r12, r13
     mov rbx, rdi
     mov r12, rsi
 .next:
-    ; Up to the next hex digit.
     mov r13, r12
 .plain:
     movzx eax, byte [r13]
@@ -365,7 +337,6 @@ proc log_redact_keys
     ccall buf_put, rbx, r12, rdx
     done
 
-; Sets the zero flag if al is a hex digit.
 .is_hex:
     lea ecx, [rax-'0']
     cmp ecx, 9
@@ -374,15 +345,13 @@ proc log_redact_keys
     lea ecx, [rax-'a']
     cmp ecx, 5
     jbe .hex
-    or ecx, 1                       ; clears the zero flag
+    or ecx, 1
     ret
 .hex:
     cmp eax, eax
     ret
 endproc
 
-; log_clip(text, length, most) -> at most `most`, moved back to where a
-; character starts.
 public log_clip
 log_clip:
     mov rax, rsi

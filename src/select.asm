@@ -1,13 +1,3 @@
-; select.asm - which depots to download, by Steam's own rule. The developer
-; tags each depot in the app's record with who it is for, and Steam
-; downloads every depot whose tags all fit the install: its system,
-; architecture and language, whether it wants low violence, and which DLC
-; it has. A depot without tags is for everyone. A kind of tag this program
-; does not know is offered too, under the name Steam gives it, so that
-; nothing a record says about a depot is passed over.
-;
-; Layouts and the rules of ownership are in model.inc.
-
 %define MODULE_SELECT
 %include "defs.inc"
 %include "model.inc"
@@ -19,10 +9,6 @@ intern_map:     resb Map_size
 
 section .text
 
-; ---------------------------------------------------------------------------
-; Interned text
-
-; intern_n(text, length) -> the one lasting copy of those bytes, as a C string.
 proc intern_n
     frame rbx, r12, r13
     mov r12, rdi
@@ -48,7 +34,6 @@ proc intern_n
     done
 endproc
 
-; intern(text) -> the one lasting copy of a C string.
 proc intern
     frame rbx
     mov rbx, rdi
@@ -57,11 +42,6 @@ proc intern
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Lists: a pointer to malloc'd items, then how many there are.
-
-; list_insert_(&list, index, item size, &item) -> the new item's place.
-; Put a copy of the item at `index`, moving those from there on along.
 proc list_insert_
     frame rbx, r12, r13, r14, r15
     mov rbx, rdi
@@ -89,14 +69,13 @@ proc list_insert_
     done
 endproc
 
-; list_remove_(&list, index, item size): take the item at `index` out.
 proc list_remove_
     frame rbx
     mov rbx, rdi
     mov rax, rsi
     imul rax, rdx
     mov rdi, [rbx]
-    add rdi, rax                    ; the item
+    add rdi, rax
     mov rcx, [rbx+8]
     dec rcx
     mov [rbx+8], rcx
@@ -112,7 +91,6 @@ proc list_remove_
     done
 endproc
 
-; list_copy_(&from, &to, item size): make `to` a copy of the list `from`.
 proc list_copy_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -133,7 +111,6 @@ proc list_copy_
     done
 endproc
 
-; list_free_(&list)
 proc list_free_
     frame rbx
     mov rbx, rdi
@@ -144,9 +121,6 @@ proc list_free_
     done
 endproc
 
-; id_search_(items, count, item size, id) -> rax: where in a list in ID
-; order the item with that ID is, or belongs; rdx: 1 if it is there. Each
-; item starts with its ID, 8 bytes.
 id_search_:
     mov r11, rdx
     xor r8d, r8d
@@ -176,9 +150,6 @@ id_search_:
     xor edx, edx
     ret
 
-; text_search_(items, count, item size, text) -> rax: where in a list in
-; byte order of text the item with that text is, or belongs; rdx: 1 if it
-; is there. Each item starts with a pointer to its text.
 proc text_search_
     frame rbx, r12, r13, r14, r15
     mov rbx, rdi
@@ -206,7 +177,6 @@ proc text_search_
     done
 endproc
 
-; text_equal_(a, b) -> 1 if both are null, or both the same text.
 proc text_equal_
     frame
     cmp rdi, rsi
@@ -226,7 +196,6 @@ proc text_equal_
     done
 endproc
 
-; pairs_set_(&list of Pair, kind, value): set the value of a kind.
 proc pairs_set_
     lvar .pair, Pair_size
     frame rbx, r12, r13
@@ -247,7 +216,6 @@ proc pairs_set_
     done
 endproc
 
-; pairs_remove_(&list of Pair, kind): forget a kind, if it is there.
 proc pairs_remove_
     frame rbx, r12
     mov rbx, rdi
@@ -260,7 +228,6 @@ proc pairs_remove_
     done
 endproc
 
-; pairs_get_(&list of Pair, kind) -> its value, or 0.
 proc pairs_get_
     frame rbx, r12
     mov rbx, rdi
@@ -277,7 +244,6 @@ proc pairs_get_
     done
 endproc
 
-; pairs_equal_(&list a, &list b) -> 1 if they hold the same kinds and values.
 proc pairs_equal_
     frame rbx, r12, r13
     mov rax, [rdi+8]
@@ -307,8 +273,6 @@ proc pairs_equal_
     done
 endproc
 
-; u32_search_(items, count, value) -> rax: where in an ascending list of
-; u32 the value is, or belongs; rdx: 1 if it is there.
 u32_search_:
     xor eax, eax
 .next:
@@ -326,8 +290,6 @@ u32_search_:
     xor edx, edx
     ret
 
-; u32_insert_(&list of u32, value): add a value to an ascending list,
-; unless it is there.
 proc u32_insert_
     lvar .value
     frame rbx
@@ -344,8 +306,6 @@ proc u32_insert_
     done
 endproc
 
-; texts_add_(&list of text, text, sorted): add text to a list, unless it
-; is there: where it belongs in byte order if `sorted`, else at the end.
 proc texts_add_
     lvar .text
     frame rbx, r12, r13, r14
@@ -372,10 +332,6 @@ proc texts_add_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Tags
-
-; tags_add_system(&tags, platform): add a system, unless it is there.
 public tags_add_system
 tags_add_system:
     mov ecx, esi
@@ -390,8 +346,6 @@ tags_add_system:
 .end:
     ret
 
-; tags_set_other(&tags, kind, value): set the value of a kind this program
-; does not know.
 proc tags_set_other
     frame rbx, r12, r13
     mov rbx, rdi
@@ -404,7 +358,6 @@ proc tags_set_other
     done
 endproc
 
-; tags_clone(&from, &to)
 proc tags_clone
     frame rbx, r12
     mov rbx, rdi
@@ -416,7 +369,6 @@ proc tags_clone
     done
 endproc
 
-; tags_free(&tags)
 proc tags_free
     frame
     add rdi, Tags.other
@@ -424,12 +376,10 @@ proc tags_free
     done
 endproc
 
-; tags_equal(&a, &b) -> 1 if they say the same.
 proc tags_equal
     frame rbx, r12
     mov rbx, rdi
     mov r12, rsi
-    ; The systems, in their order.
     mov eax, [rbx+Tags.nsys]
     cmp eax, [r12+Tags.nsys]
     jne .no
@@ -463,7 +413,6 @@ proc tags_equal
     done
 endproc
 
-; dup_push_(words buf, text): add a copy of the text to a list of words.
 proc dup_push_
     frame rbx
     mov rbx, rdi
@@ -474,9 +423,6 @@ proc dup_push_
     done
 endproc
 
-; tags_words(&tags, &names, words): the tags in the words the selectors
-; use, each a malloc'd C string added to the Buf `words`. `names` names the
-; DLC, as far as it can.
 proc tags_words
     lvar .text, Buf_size
     frame rbx, r12, r13, r14
@@ -536,7 +482,6 @@ proc tags_words
     done
 endproc
 
-; words_free(words): free the strings tags_words added, and the Buf's memory.
 proc words_free
     frame rbx, r12, r13
     mov rbx, rdi
@@ -554,11 +499,6 @@ proc words_free
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; TagMap
-
-; tagmap_put(&tagmap, id, &tags): set a depot's tags. The map takes the
-; tags over.
 proc tagmap_put
     lvar .item, Tagged_size
     frame rbx, r12, r13
@@ -583,7 +523,6 @@ proc tagmap_put
     done
 endproc
 
-; tagmap_get(&tagmap, id) -> the depot's Tags, or 0.
 proc tagmap_get
     frame rbx
     mov rbx, rdi
@@ -600,7 +539,6 @@ proc tagmap_get
     done
 endproc
 
-; tagmap_clone(&from, &to)
 proc tagmap_clone
     frame rbx, r12, r13
     mov rbx, rdi
@@ -623,7 +561,6 @@ proc tagmap_clone
     done
 endproc
 
-; tagmap_free(&tagmap)
 proc tagmap_free
     frame rbx, r12
     mov rbx, rdi
@@ -643,10 +580,6 @@ proc tagmap_free
     done
 endproc
 
-; select_tags(depots, count, record, &tagmap): the tags of each depot: from
-; the app's record if there is one, where a depot it does not list has
-; none. Without a record, just the systems a depot has programs or
-; libraries for, worked out from its files.
 proc select_tags
     lvar .tags, Tags_size
     frame rbx, r12, r13, r14, r15
@@ -660,7 +593,7 @@ proc select_tags
 .next:
     test r12, r12
     jz .end
-    mov r15, [rbx]                  ; the depot
+    mov r15, [rbx]
     lea rdi, [rbp+.tags]
     xor eax, eax
     mov ecx, Tags_size / 8
@@ -703,10 +636,6 @@ proc select_tags
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Names
-
-; names_put(&names, id, text): remember a DLC's name.
 proc names_put
     lvar .item, Named_size
     frame rbx, r12, r13
@@ -732,7 +661,6 @@ proc names_put
     done
 endproc
 
-; names_get(&names, id) -> the DLC's name, or 0.
 proc names_get
     frame rbx
     mov rbx, rdi
@@ -749,7 +677,6 @@ proc names_get
     done
 endproc
 
-; names_free(&names)
 proc names_free
     frame rbx, r12
     mov rbx, rdi
@@ -768,8 +695,6 @@ proc names_free
     done
 endproc
 
-; dlc_name(&names, id, buf): append the DLC's name if `names` has it (it
-; may be null), else "DLC <id>".
 proc dlc_name
     frame rbx, r12, r13
     mov rbx, rdi
@@ -787,10 +712,6 @@ proc dlc_name
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Selector
-
-; selector_label(&selector) -> what the kind is called.
 public selector_label
 selector_label:
     mov rax, [rdi+Selector.kind]
@@ -823,7 +744,6 @@ selector_label:
 .dlc:           db "DLC", 0
     section .text
 
-; selector_equal(&a, &b) -> 1 if they are the same kind.
 proc selector_equal
     frame
     mov rax, [rdi+Selector.kind]
@@ -841,10 +761,6 @@ proc selector_equal
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Offer
-
-; offer_of(&tagmap, &offer): the values the depots' tags take.
 proc offer_of
     lvar .kind, OfferKind_size
     frame rbx, r12, r13, r14, r15
@@ -861,7 +777,7 @@ proc offer_of
     mov r14, r13
     shl r14, 6
     add r14, [rbx+TagMap.items]
-    add r14, Tagged.tags            ; the depot's tags
+    add r14, Tagged.tags
     mov eax, [r14+Tags.systems]
     or [r12+Offer.systems], eax
     mov eax, [r14+Tags.low_violence]
@@ -919,7 +835,6 @@ proc offer_of
     done
 endproc
 
-; offer_free(&offer)
 proc offer_free
     frame rbx, r12
     mov rbx, rdi
@@ -947,9 +862,6 @@ proc offer_free
     done
 endproc
 
-; offer_count(&offer, &selector) -> how many values a kind offers to choose
-; from, counting "No extra" or "None" where it has one; for DLC, how many
-; DLC there are.
 proc offer_count
     frame rbx
     mov rbx, rdi
@@ -997,10 +909,6 @@ proc offer_count
     done
 endproc
 
-; offer_selectors(&offer, buf): append the kinds of tag there is a choice
-; in, in the order they are shown. A kind with a single value and no "none"
-; to choose instead, such as the one system a package is for, is not shown,
-; though it still applies.
 proc offer_selectors
     lvar .selector, Selector_size
     frame rbx, r12, r13
@@ -1035,7 +943,6 @@ proc offer_selectors
 .end:
     done
 
-; Add the selector, if it offers more than one value.
 .offer:
     sub rsp, 8
     ccall offer_count, rbx, &rbp+.selector
@@ -1047,8 +954,6 @@ proc offer_selectors
     ret
 endproc
 
-; value_new_(values, name, none, &choices) -> a new Value at the end of the
-; Buf `values`, with a copy of the choices, to change.
 proc value_new_
     frame rbx, r12, r13, r14
     mov rbx, rdi
@@ -1065,8 +970,6 @@ proc value_new_
     done
 endproc
 
-; value_done_(&value, &choices): mark the Value chosen if its choices, now
-; changed, are still the ones there were.
 proc value_done_
     frame rbx
     mov rbx, rdi
@@ -1076,10 +979,6 @@ proc value_done_
     done
 endproc
 
-; offer_values(&offer, &selector, &choices, values): append to the Buf
-; `values` the values a kind other than DLC can be set to, in the order
-; they are offered, each with the choices changed to it. Where "No extra"
-; or "None" can be chosen, it comes first.
 proc offer_values
     lvar .kind
     frame rbx, r12, r13, r14, r15
@@ -1158,7 +1057,6 @@ proc offer_values
     ccall value_done_, rax, r13
     done
 
-; The values of a kind this program does not know, as Steam wrote them.
 .other:
     ccall value_new_, r14, "None", 1, r13
     mov r15, rax
@@ -1187,7 +1085,6 @@ proc offer_values
     jmp .other_next
 endproc
 
-; values_free(values): free what offer_values added, and the Buf's memory.
 proc values_free
     frame rbx, r12, r13
     mov rbx, rdi
@@ -1206,12 +1103,6 @@ proc values_free
     done
 endproc
 
-; offer_start(&offer, here, &choices): what is chosen at first: the system
-; `here` if it is offered, else the first; 64-bit; English if there is one,
-; else no extra language; no low violence; and every DLC. What a kind this
-; program does not know means can only be guessed from its values: with
-; one, it is taken for a switch like low violence and starts off; with
-; several, for a choice like the system, and starts on the first.
 proc offer_start
     frame rbx, r12, r13, r14
     mov rbx, rdi
@@ -1283,10 +1174,6 @@ proc offer_start
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Choices
-
-; choices_clone(&from, &to)
 proc choices_clone
     frame rbx, r12
     mov rbx, rdi
@@ -1304,7 +1191,6 @@ proc choices_clone
     done
 endproc
 
-; choices_free(&choices)
 proc choices_free
     frame rbx
     mov rbx, rdi
@@ -1315,7 +1201,6 @@ proc choices_free
     done
 endproc
 
-; choices_equal(&a, &b) -> 1 if they choose the same.
 proc choices_equal
     frame rbx, r12
     mov rbx, rdi
@@ -1356,8 +1241,6 @@ proc choices_equal
     done
 endproc
 
-; choices_set_other(&choices, kind, value): choose a value of a kind this
-; program does not know.
 proc choices_set_other
     frame rbx, r12, r13
     mov rbx, rdi
@@ -1370,8 +1253,6 @@ proc choices_set_other
     done
 endproc
 
-; choices_remove_other(&choices, kind): choose none of such a kind, which
-; leaves out the depots tagged with it.
 proc choices_remove_other
     frame
     add rdi, Choices.other
@@ -1379,7 +1260,6 @@ proc choices_remove_other
     done
 endproc
 
-; choices_get_other(&choices, kind) -> the value chosen for it, or 0.
 proc choices_get_other
     frame
     add rdi, Choices.other
@@ -1387,7 +1267,6 @@ proc choices_get_other
     done
 endproc
 
-; choices_without_insert(&choices, dlc): leave a DLC out.
 proc choices_without_insert
     frame
     add rdi, Choices.without
@@ -1396,7 +1275,6 @@ proc choices_without_insert
     done
 endproc
 
-; choices_without_remove(&choices, dlc): take a DLC in again.
 proc choices_without_remove
     frame rbx
     lea rbx, [rdi+Choices.without]
@@ -1411,7 +1289,6 @@ proc choices_without_remove
     done
 endproc
 
-; choices_without_has(&choices, dlc) -> 1 if the DLC is left out.
 public choices_without_has
 choices_without_has:
     mov edx, esi
@@ -1421,11 +1298,6 @@ choices_without_has:
     mov eax, edx
     ret
 
-; ---------------------------------------------------------------------------
-; Steam's rule
-
-; select_fits(&tags, &choices) -> 1 if a depot's tags fit the choices, its
-; DLC aside.
 proc select_fits
     frame rbx, r12, r13
     mov rbx, rdi
@@ -1485,8 +1357,6 @@ proc select_fits
     done
 endproc
 
-; select_chosen(&tags, &choices) -> 1 by Steam's rule: a depot is chosen
-; when every tag it has fits.
 proc select_chosen
     frame rbx, r12
     mov rbx, rdi
@@ -1504,8 +1374,6 @@ proc select_chosen
     done
 endproc
 
-; select_skip(&tagmap, &choices, ids): append to the Buf `ids` the depots
-; the choices leave out, 4 bytes each, ascending.
 proc select_skip
     lvar .id
     frame rbx, r12, r13, r14
@@ -1533,7 +1401,6 @@ proc select_skip
     done
 endproc
 
-; size_of_(sizes, nsizes, id) -> the size listed for the depot, 0 if none is.
 size_of_:
     mov rcx, rdx
     mov edx, Sized_size
@@ -1549,8 +1416,6 @@ size_of_:
 .end:
     ret
 
-; select_dlc_size(&tagmap, sizes, nsizes, &choices, dlc) -> what ticking
-; the DLC adds under the other choices.
 proc select_dlc_size
     lvar .sizes
     lvar .nsizes
@@ -1586,10 +1451,6 @@ proc select_dlc_size
     done
 endproc
 
-; select_value_size(&tagmap, sizes, nsizes, &choices, &selector) -> what
-; choosing a value of the selector's kind, as `choices` has it, adds under
-; the other choices: the depots chosen that would not be with no value of
-; that kind chosen at all.
 proc select_value_size
     lvar .sizes
     lvar .nsizes
@@ -1630,7 +1491,6 @@ proc select_value_size
     ccall pairs_remove_, rdi, [r13+Selector.name]
     jmp .sum
 .dlc:
-    ; Without any DLC at all.
     xor r14d, r14d
 .dlc_next:
     cmp r14, [rbx+TagMap.count]
@@ -1671,7 +1531,6 @@ proc select_value_size
     done
 endproc
 
-; arch_name(arch) -> "<arch>-bit".
 proc arch_name
     lvar .text, Buf_size
     frame rbx
@@ -1688,8 +1547,6 @@ proc arch_name
     done
 endproc
 
-; language_name(code) -> the name of a Steam language code, from Steam's
-; own list; a code not in it as Steam wrote it.
 proc language_name
     frame rbx, r12
     mov rbx, rdi
@@ -1699,7 +1556,6 @@ proc language_name
     je .unknown
     ccall strcmp, rbx, r12
     mov ecx, eax
-    ; On to the name, after the code.
 .code:
     cmp byte [r12], 0
     lea r12, [r12+1]
@@ -1718,7 +1574,6 @@ proc language_name
     mov rax, rbx
     done
     rodata
-; A code, then its name; an empty code ends the list.
 .names:
     db "english", 0, "English", 0
     db "german", 0, "German", 0

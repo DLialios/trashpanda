@@ -1,60 +1,43 @@
-; zip.asm - reading a ZIP archive held in memory: a package, a manifest
-; fetched from the CDN, or an old chunk.
-;
-;   zip_open(data, length, zip) -> Err          find and check the list of entries
-;   zip_next(zip, entry) -> Err; rdx            look at the next entry
-;   zip_entry_is_dir(entry) -> 1 if it is a folder
-;   zip_read(zip, entry, most, out buf) -> Err  append the entry's content
-;
-; Entries are stored as they are or deflated, which zlib undoes. Archives in
-; the zip64 format, in several parts, or with encrypted entries are refused.
-; Nothing outside the archive's bytes is ever read, whatever they say.
-
 %define MODULE_ZIP
 %include "defs.inc"
 
 cextern inflateInit2_, inflate, inflateEnd, zlibVersion
 
-; An archive: its bytes, and where its list of entries is.
 struc Zip
     .data:      resq 1
     .len:       resq 1
-    .base:      resq 1              ; what the archive's offsets are short by, if data was put before it
-    .cdir:      resq 1              ; where the list of entries starts
-    .cdend:     resq 1              ; and where it ends
-    .count:     resq 1              ; how many entries it has
-    .pos:       resq 1              ; where the entry zip_next gives next is in the list
-    .left:      resq 1              ; and how many it has yet to give
+    .base:      resq 1
+    .cdir:      resq 1
+    .cdend:     resq 1
+    .count:     resq 1
+    .pos:       resq 1
+    .left:      resq 1
 endstruc
 
-; One entry. The name points into the archive and has no 0 after it.
 struc ZipEntry
     .name:      resq 1
     .namelen:   resq 1
-    .method:    resq 1              ; 0 stored, 8 deflated
+    .method:    resq 1
     .crc:       resq 1
-    .csize:     resq 1              ; bytes in the archive
-    .usize:     resq 1              ; bytes once unpacked
-    .data:      resq 1              ; its bytes in the archive
+    .csize:     resq 1
+    .usize:     resq 1
+    .data:      resq 1
 endstruc
 
-EOCD_SIG    equ 0x06054b50          ; the end of the list of entries
-CDIR_SIG    equ 0x02014b50          ; an entry in the list
-LOCAL_SIG   equ 0x04034b50          ; the header before an entry's bytes
+EOCD_SIG    equ 0x06054b50
+CDIR_SIG    equ 0x02014b50
+LOCAL_SIG   equ 0x04034b50
 
-; zlib's z_stream.
 Z_NEXT_IN   equ 0
 Z_AVAIL_IN  equ 8
 Z_NEXT_OUT  equ 24
 Z_AVAIL_OUT equ 32
 Z_SIZE      equ 112
 
-INFLATE_STEP equ 1 << 20            ; how much is unpacked at a time
+INFLATE_STEP equ 1 << 20
 
 section .text
 
-; zip_open(data, length, zip) -> Err. Find the list of entries, by the
-; record at the archive's end that says where it is.
 proc zip_open
     frame rbx
     mov rbx, rdx
@@ -62,8 +45,6 @@ proc zip_open
     mov [rbx+Zip.len], rsi
     cmp rsi, 22
     jb .none
-    ; The record is 22 bytes and a comment of up to 65535, so it starts
-    ; that near the end.
     lea rax, [rsi-22]
     xor ecx, ecx
     cmp rax, 65535
@@ -82,11 +63,11 @@ proc zip_open
     dec rax
     jmp .scan
 .found:
-    cmp dword [rdi+rax+4], 0        ; the part this is, and the part the list is in
+    cmp dword [rdi+rax+4], 0
     jne .parts
-    movzx r8d, word [rdi+rax+10]    ; entries
-    mov r9d, [rdi+rax+12]           ; the size of the list
-    mov r10d, [rdi+rax+16]          ; where it starts
+    movzx r8d, word [rdi+rax+10]
+    mov r9d, [rdi+rax+12]
+    mov r10d, [rdi+rax+16]
     cmp r8d, 0xffff
     je .zip64
     cmp r9d, -1
@@ -108,8 +89,6 @@ proc zip_open
     mov [rbx+Zip.left], r8
     mov r9, [rbx+Zip.cdir]
     mov [rbx+Zip.pos], r9
-    ; Walk the list once, so that zip_next finds every entry where the
-    ; one before says it is: each says how long it is.
 .walk:
     test r8, r8
     jz .walked
@@ -118,10 +97,10 @@ proc zip_open
     ja .damaged
     cmp dword [rdi+r9], CDIR_SIG
     jne .damaged
-    movzx edx, word [rdi+r9+28]     ; the name
-    movzx ecx, word [rdi+r9+30]     ; extra fields
+    movzx edx, word [rdi+r9+28]
+    movzx ecx, word [rdi+r9+30]
     add rdx, rcx
-    movzx ecx, word [rdi+r9+32]     ; a comment
+    movzx ecx, word [rdi+r9+32]
     add rdx, rcx
     lea r9, [r9+rdx+46]
     cmp r9, rax
@@ -145,11 +124,6 @@ proc zip_open
     done
 endproc
 
-; zip_next(zip, entry) -> rax: Err; rdx: 1 if there was another entry, 0
-; after the last. Fill in `entry` for the next entry, having checked that
-; its bytes are inside the archive and that it is packed in a way zip_read
-; can undo. An entry that fails is passed over: the next call gives the
-; one after it.
 proc zip_next
     frame rbx
     mov rbx, rsi
@@ -186,7 +160,7 @@ proc zip_next
     mov [rbx+ZipEntry.csize], rax
     mov ecx, [r9+24]
     mov [rbx+ZipEntry.usize], rcx
-    mov edx, [r9+42]                ; where its header is
+    mov edx, [r9+42]
     cmp eax, -1
     je .zip64
     cmp ecx, -1
@@ -234,8 +208,6 @@ proc zip_next
     done
 endproc
 
-; zip_entry_is_dir(entry) -> 1 if the entry is a folder: its name ends in
-; a slash.
 public zip_entry_is_dir
 zip_entry_is_dir:
     xor eax, eax
@@ -252,20 +224,16 @@ zip_entry_is_dir:
 .end:
     ret
 
-; zip_read(zip, entry, most, out) -> Err. Append the entry's content to the
-; Buf `out`, but at most `most` bytes of it (-1 for all). Content cut short
-; by `most` is not checked; all of it has to have the length and the
-; checksum the archive gives.
 proc zip_read
     lvar .stream, Z_SIZE
     lvar .start
     lvar .want
     frame rbx, r12, r13, r14, r15
-    mov rbx, rsi                    ; the entry
-    mov r12, rcx                    ; out
+    mov rbx, rsi
+    mov r12, rcx
     mov r13, [rbx+ZipEntry.usize]
     cmp r13, rdx
-    cmovae r13, rdx                 ; how much to unpack
+    cmovae r13, rdx
     mov rax, [r12+Buf.len]
     mov [rbp+.start], rax
     cmp qword [rbx+ZipEntry.method], 0
@@ -286,7 +254,7 @@ proc zip_read
     ccall inflateInit2_, &rbp+.stream, -15, rax, Z_SIZE
     test eax, eax
     jnz .zlib
-    xor r14d, r14d                  ; how much is unpacked
+    xor r14d, r14d
 .more:
     mov rax, r13
     sub rax, r14
@@ -307,11 +275,10 @@ proc zip_read
     sub rax, rcx
     add [r12+Buf.len], rax
     add r14, rax
-    cmp r15d, 1                     ; the end of the deflated stream
+    cmp r15d, 1
     je .inflated
     test r15d, r15d
     jz .more
-    ; Bad data, or it ends before the stream does.
     ccall inflateEnd, &rbp+.stream
     ccall buf_cstr, r12
     ccall err_make, 0, "invalid zip archive: an entry's deflated data is damaged"
@@ -324,7 +291,7 @@ proc zip_read
 
 .check:
     cmp r13, [rbx+ZipEntry.usize]
-    jne .ok                         ; cut short, as asked
+    jne .ok
     mov rdi, [r12+Buf.ptr]
     add rdi, [rbp+.start]
     ccall crc32_ieee, rdi, r13

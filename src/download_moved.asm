@@ -1,16 +1,8 @@
-; download_moved.asm - the part of a download that uses the disk and not
-; the network: finding the chunks an older version left somewhere other
-; than where the new one has them, and copying them into place.
-
 %define MODULE_DOWNLOAD_MOVED
 %include "download.inc"
 
 section .text
 
-; each_chunk_(targets, count, on_disk, function, context): call
-; function(context, target, chunk, in place, target index, chunk index) for
-; every chunk of every target, "in place" being whether the OnDisk has that
-; chunk where it belongs.
 proc each_chunk_
     lvar .count
     lvar .on_disk
@@ -52,16 +44,12 @@ proc each_chunk_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Finding it
-
 struc Find
     .on_disk:   resq 1
-    .missing:   resb Map_size       ; the chunks not in place: SHA-1 -> Chunk
+    .missing:   resb Map_size
     .total:     resq 1
 endstruc
 
-; A chunk not in place is missing.
 proc find_missing_
     frame rbx
     test rcx, rcx
@@ -73,7 +61,6 @@ proc find_missing_
     done
 endproc
 
-; A chunk the package has twice may be in place at one of the two.
 proc find_twin_
     frame rbx, r12, r13
     test rcx, rcx
@@ -89,7 +76,6 @@ proc find_twin_
     done
 endproc
 
-; Add up the chunks that are not in place but are somewhere on disk.
 proc find_total_
     frame rbx, r12
     test rcx, rcx
@@ -105,12 +91,6 @@ proc find_total_
     done
 endproc
 
-; find_elsewhere_(targets, count, stale, nstale, on_disk, progress) -> 1, or
-; 0 if progress.stop cut it short. Find the chunks that are not in place but
-; are somewhere else on disk: in what an older version left in the files of
-; `targets`, or in `stale`, the files of that version which the new one no
-; longer has (an array of paths). Records where in `on_disk` and their size
-; in progress.elsewhere, and writes nothing.
 proc find_elsewhere_
     lvar .find, Find_size
     lvar .wanted, Buf_size
@@ -148,13 +128,10 @@ proc find_elsewhere_
     mov [rbp+.places], rax
 
     ccall each_chunk_, r12, [rbp+.ntargets], rbx, &find_missing_, &rbp+.find
-    ; What is known of chunks the depots ticked now do not want is kept, as
-    ; they may be ticked again; each is checked again before it is copied.
     cmp qword [rbp+.find+Find.missing+Map.count], 0
     je .wanted_first
     ccall each_chunk_, r12, [rbp+.ntargets], rbx, &find_twin_, &rbp+.find
 
-    ; The chunks to look for: a whole window long, and not known elsewhere.
 .wanted_first:
     mov qword [rbp+.at], 0
     mov qword [rbp+.searching], 0
@@ -169,13 +146,14 @@ proc find_elsewhere_
     test rax, rax
     jnz .missing
     ccall buf_alloc, &rbp+.wanted, Wanted_size
-    movdqu xmm0, [r15]
-    movdqu [rax], xmm0
-    mov rcx, [r15+16]               ; the rest of the SHA-1, and the checksum
-    mov [rax+16], rcx
+    movdqu xmm0, [r15+Chunk.sha]
+    movdqu [rax+Wanted.sha], xmm0
+    mov ecx, [r15+Chunk.sha+16]
+    mov [rax+Wanted.sha+16], ecx
+    mov ecx, [r15+Chunk.sum]
+    mov [rax+Wanted.sum], ecx
     jmp .missing
 .sought:
-    ; A file searched before was not searched for chunks not wanted then.
     xor r15d, r15d
 .new:
     cmp r15, [rbp+.wanted+Buf.len]
@@ -187,8 +165,6 @@ proc find_elsewhere_
     test rax, rax
     jnz .new
     ccall map_free, &rbx+OnDisk.searched
-    ; Files not searched yet are searched for everything the others were,
-    ; so that all of them stay searched for the same chunks.
 .extend:
     xor r15d, r15d
 .extend_next:
@@ -222,9 +198,6 @@ proc find_elsewhere_
     mov [rax+Wanted.sum], ecx
     jmp .sought_next
 
-    ; Where an older version's content may be: wherever a file does not
-    ; hold the new version's, past the new version's end, and in the stale
-    ; files.
 .where:
     xor r15d, r15d
 .path:
@@ -251,7 +224,7 @@ proc find_elsewhere_
     ccall ondisk_searched_, rbx, [r13+Target.path], [r13+Target.pathlen]
     test eax, eax
     jnz .target
-    mov qword [rbp+.has_run], 0     ; whether chunks not in place have begun, and where
+    mov qword [rbp+.has_run], 0
     mov r13, [r13+Target.entry]
     mov qword [rbp+.at], 0
 .chunk:
@@ -321,8 +294,6 @@ proc find_elsewhere_
     jmp .stale_file
 
 .regions_done:
-    ; How much there is to look through, and how many of the missing
-    ; chunks need no looking for.
     xor eax, eax
     xor ecx, ecx
     mov rdx, [rbp+.regions+Buf.ptr]
@@ -351,12 +322,12 @@ proc find_elsewhere_
     xor edx, edx
     mov ecx, Wanted_size
     div rcx
-    mov r13, rax                    ; how many chunks to look for
+    mov r13, rax
     mov rax, [rbp+.regions+Buf.len]
     xor edx, edx
     mov ecx, Region_size
     div rcx
-    mov r15, rax                    ; in how many regions
+    mov r15, rax
     ccall log_fmt, "search: %u chunks missing, %u of them known elsewhere, %u to look for in %u bytes of %u files", [rbp+.find+Find.missing+Map.count], [rbp+.known], r13, [rbp+.size], r15
     cmp qword [rbp+.searching], 0
     je .searched
@@ -376,9 +347,8 @@ proc find_elsewhere_
     jz oom
     mov [rbp+.places], rax
     ccall moved_search, [rbp+.files+Buf.ptr], [rbp+.regions+Buf.ptr], r15, [rbp+.wanted+Buf.ptr], r13, [rbp+.threads], &r14+Progress.stop, [rbp+.places]
-    ; Note where each one found is.
-    xor r15d, r15d                  ; the chunk
-    mov qword [rbp+.known], 0       ; how many were found
+    xor r15d, r15d
+    mov qword [rbp+.known], 0
 .place:
     cmp r15, r13
     jae .placed
@@ -401,11 +371,9 @@ proc find_elsewhere_
     ccall seconds_since_, [rbp+.started]
     ccall log_fmt, "search: found %u of %u chunks with %u threads in %.3fs", [rbp+.known], r13, [rbp+.threads], rax
 .searched:
-    xor r13d, r13d                  ; the answer
+    xor r13d, r13d
     cmp dword [r14+Progress.stop], 0
     jne .out
-    ; Files not searched, as nothing was wanted, may still hold what is
-    ; wanted later.
     cmp qword [rbp+.searching], 0
     je .total
     xor r15d, r15d
@@ -439,7 +407,6 @@ proc find_elsewhere_
     mov eax, r13d
     done
 
-; Note bytes rsi..rdx of file rdi as a place to look, if a chunk fits there.
 .add:
     mov rax, rdx
     sub rax, rsi
@@ -460,20 +427,16 @@ proc find_elsewhere_
     ret
 endproc
 
-; ---------------------------------------------------------------------------
-; Copying it
-
 struc Reloc
     .on_disk:   resq 1
-    .paths:     resb Buf_size       ; the files read from and written to: the targets', then any others
-    .files:     resb Map_size       ; path -> its index in .paths
-    .by_sha:    resb Map_size       ; SHA-1 -> the index of the move for that chunk
-    .moves:     resb Buf_size       ; Move each
-    .chunks:    resb Buf_size       ; for each move, a Chunk that says what it holds
-    .pairs:     resb Buf_size       ; (move, target, chunk index, offset) for every place a move goes to
+    .paths:     resb Buf_size
+    .files:     resb Map_size
+    .by_sha:    resb Map_size
+    .moves:     resb Buf_size
+    .chunks:    resb Buf_size
+    .pairs:     resb Buf_size
 endstruc
 
-; One move for each chunk, however many places it goes to.
 proc reloc_each_
     lvar .t
     lvar .c
@@ -483,18 +446,17 @@ proc reloc_each_
     test rcx, rcx
     jnz .end
     mov rbx, rdi
-    mov r12, rdx                    ; the chunk
+    mov r12, rdx
     mov [rbp+.t], r8
     mov [rbp+.c], r9
     ccall ondisk_else_, [rbx+Reloc.on_disk], r12
     test rax, rax
     jz .end
-    mov r13, rax                    ; where it is
+    mov r13, rax
     ccall map_entry, &rbx+Reloc.by_sha, r12, 20
     mov r14, rax
     test rdx, rdx
     jz .place
-    ; The first place for this chunk: a new move, from the file it is in.
     mov r15, [r13+Else.path]
     ccall strlen, r15
     ccall map_entry, &rbx+Reloc.files, r15, rax
@@ -536,18 +498,15 @@ proc reloc_each_
     done
 endproc
 
-; reloc_read_(reloc, move index) -> the move's content, to free(), or 0 if
-; the file no longer holds the chunk seen there; it is then left to be
-; downloaded.
 proc reloc_read_
     lvar .digest, 24
     lvar .code
     frame rbx, r12, r13, r14, r15
     mov rbx, rdi
     imul r12, rsi, Move_size
-    add r12, [rbx+Reloc.moves+Buf.ptr]      ; the move
+    add r12, [rbx+Reloc.moves+Buf.ptr]
     mov rax, [rbx+Reloc.chunks+Buf.ptr]
-    mov r13, [rax+rsi*8]                    ; its chunk
+    mov r13, [rax+rsi*8]
     mov edi, 1
     mov rax, [r12+Move.size]
     cmp rax, rdi
@@ -558,7 +517,7 @@ proc reloc_read_
     mov r14, rax
     mov rax, [rbx+Reloc.paths+Buf.ptr]
     mov rcx, [r12+Move.from_file]
-    mov r15, [rax+rcx*8]                    ; the path
+    mov r15, [rax+rcx*8]
     vcall open, r15, O_RDONLY | O_CLOEXEC
     test eax, eax
     js .errno
@@ -598,11 +557,6 @@ proc reloc_read_
     done
 endproc
 
-; relocate_(targets, count, on_disk, progress, written) -> Err. Copy into
-; place the chunks that `on_disk` has seen elsewhere, checking each one's
-; SHA-1 first. Appends the (target, chunk) pairs written to the Buf
-; `written`, 16 bytes each; a chunk that is no longer where it was seen is
-; left to be downloaded.
 proc relocate_
     lvar .reloc, Reloc_size
     lvar .steps, Buf_size
@@ -611,10 +565,10 @@ proc relocate_
     lvar .started
     lvar .nmoves
     lvar .npairs
-    lvar .starts                    ; for each move, where its places begin in .to and .places
-    lvar .to                        ; MoveTo for every place, by move
-    lvar .places                    ; (target, chunk index) for every place, by move
-    lvar .held                      ; for each move, its content while it is held
+    lvar .starts
+    lvar .to
+    lvar .places
+    lvar .held
     lvar .open_t
     lvar .fd
     lvar .data
@@ -640,7 +594,6 @@ proc relocate_
     mov [rbp+.err], rax
     mov qword [rbp+.open_t], -1
     mov qword [rbp+.fd], -1
-    ; The targets' files have the targets' numbers.
     xor r15d, r15d
 .path:
     cmp r15, [rbp+.ntargets]
@@ -664,7 +617,6 @@ proc relocate_
     shr rax, 5
     mov [rbp+.npairs], rax
 
-    ; Sort the places by move, keeping their order.
     mov rdi, [rbp+.nmoves]
     add rdi, 2
     ccall calloc, rdi, 8
@@ -699,7 +651,7 @@ proc relocate_
     mov rax, rdx
     shl rax, 5
     mov rax, [rsi+rax]
-    inc qword [rdi+rax*8+16]        ; two along, so that the fill below leaves starts in place
+    inc qword [rdi+rax*8+16]
     inc rdx
     jmp .count_next
 .counted:
@@ -713,15 +665,13 @@ proc relocate_
     inc rdx
     jmp .prefix
 .prefixed:
-    ; Now starts[m + 1] is where move m's places begin; filling moves it on
-    ; to where they end, which is where move m + 1's begin.
     xor edx, edx
 .fill:
     cmp rdx, rcx
     jae .filled
     mov r8, rdx
     shl r8, 5
-    add r8, rsi                     ; the pair
+    add r8, rsi
     mov rax, [r8]
     mov r9, [rdi+rax*8+8]
     inc qword [rdi+rax*8+8]
@@ -756,7 +706,6 @@ proc relocate_
     jmp .link
 .linked:
     ccall moved_schedule, [rbp+.reloc+Reloc.moves+Buf.ptr], [rbp+.nmoves], HOLD, &rbp+.steps
-    ; How many are held first, and how many are not copied at all.
     xor ecx, ecx
     xor edx, edx
     xor esi, esi
@@ -809,17 +758,17 @@ proc relocate_
 .copy:
     mov rax, [rbp+.index]
     mov rcx, [rbp+.starts]
-    mov r13, [rcx+rax*8]            ; its places, from here...
+    mov r13, [rcx+rax*8]
 .each_to:
     mov rax, [rbp+.index]
     mov rcx, [rbp+.starts]
-    cmp r13, [rcx+rax*8+8]          ; ...to here
+    cmp r13, [rcx+rax*8+8]
     jae .copied
     mov rax, r13
     shl rax, 4
     add rax, [rbp+.places]
     inc r13
-    mov rbx, [rax]                  ; the target's number
+    mov rbx, [rax]
     mov rcx, [rax+8]
     cmp rbx, [rbp+.open_t]
     je .write
@@ -887,7 +836,6 @@ proc relocate_
     js .closed
     call close wrt ..plt
 .closed:
-    ; What was held and never written.
     xor r15d, r15d
 .unheld:
     cmp r15, [rbp+.nmoves]

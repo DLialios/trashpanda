@@ -1,5 +1,5 @@
-// Exercises the runtime in src/rt.asm from C.
 #include <assert.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,7 +72,6 @@ int main(void) {
     CHECK(b, "1970-01-01 2026-11-19 2000-02-29 2099-12-31");
     buf_fmt(&b, "%b %b", 1ul, 0ul);
     CHECK(b, "true false");
-    // More arguments than registers.
     buf_fmt(&b, "%u %u %u %u %u %u %u %s", 1ul, 2ul, 3ul, 4ul, 5ul, 6ul, 7ul, "eight");
     CHECK(b, "1 2 3 4 5 6 7 eight");
 
@@ -82,7 +81,6 @@ int main(void) {
     assert(e->cause->cause->kind == 1 && e->cause->cause->code == 2);
     err_free(e);
 
-    // Map: insert, find, delete, grow, iterate.
     Map m = {0};
     static char keys[5000][12];
     for (int i = 0; i < 5000; i++) {
@@ -100,7 +98,7 @@ int main(void) {
     assert(map_del(&m, keys[0], strlen(keys[0])) == 0);
     assert(m.count == 2500);
     for (int i = 0; i < 5000; i++) assert(!!map_get(&m, keys[i], strlen(keys[i])) == (i % 2));
-    for (int round = 0; round < 20; round++)   // Deleted slots must not fill the map up.
+    for (int round = 0; round < 20; round++)
         for (int i = 0; i < 5000; i += 2) {
             map_entry(&m, keys[i], strlen(keys[i]))->val = i;
             assert(map_del(&m, keys[i], strlen(keys[i])) == 1);
@@ -138,7 +136,7 @@ int main(void) {
     Buf f = {0};
     assert(!file_read_all(path, &f) && f.len == 7 && !strcmp(f.ptr, "content"));
     snprintf(path, sizeof path, "%s/a/file/sub", dir);
-    assert(mkdir_p(path) == 20);     // ENOTDIR
+    assert(mkdir_p(path) == ENOTDIR);
     Err *missing = file_read_all("/nonexistent/file", &f);
     assert(missing && missing->kind == 1 && missing->code == 2);
     err_free(missing);

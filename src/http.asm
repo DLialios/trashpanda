@@ -1,8 +1,3 @@
-; http.asm - HTTPS requests, through libcurl.
-;
-; An Http is one connection pool for one thread: a download worker makes
-; its own and keeps it, so that its requests to a server share a connection.
-
 %define MODULE_HTTP
 %include "defs.inc"
 
@@ -35,25 +30,20 @@ CURLE_RECV_ERROR            equ 56
 struc Http
     .curl:      resq 1
     .status:    resq 1
-    .body:      resq 1              ; the Buf the answer in flight goes to
-    .limit:     resq 1              ; the most bytes it may have
-    .over:      resq 1              ; set when it had more
-    .error:     resb 256            ; libcurl's words for what went wrong
+    .body:      resq 1
+    .limit:     resq 1
+    .over:      resq 1
+    .error:     resb 256
 endstruc
 
 section .text
 
-; http_init(): once, before any other thread starts.
 proc http_init
     frame
     ccall curl_global_init, 3
     done
 endproc
 
-; http_new(connect ms, stall s, total s) -> Http. A server that takes longer
-; than `connect` to connect, or then sends nothing for `stall` seconds, is
-; given up on; so is a request that takes longer than `total` in all, unless
-; that is 0.
 proc http_new
     frame rbx, r12, r13, r14
     mov r12, rdi
@@ -84,7 +74,6 @@ proc http_new
     done
 endproc
 
-; http_free(http)
 proc http_free
     frame rbx
     mov rbx, rdi
@@ -96,7 +85,6 @@ proc http_free
     done
 endproc
 
-; libcurl hands the answer over a piece at a time.
 proc http_write_
     frame rbx, r12, r13
     mov rbx, rcx
@@ -117,9 +105,6 @@ proc http_write_
     done
 endproc
 
-; http_get(http, url, most, body) -> Err. Append the answer's body to the
-; Buf `body`, which may then have at most `most` bytes. A status of 400 or
-; more is an error.
 proc http_get
     lvar .status
     frame rbx, r12, r13, r14
@@ -186,7 +171,6 @@ proc http_get
     done
 endproc
 
-; http_status(http) -> the status of the last answer, 0 if there was none.
 public http_status
 http_status:
     mov rax, [rdi+Http.status]

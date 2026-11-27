@@ -1,9 +1,3 @@
-; gui.asm - the window: choose a package and an output folder, then press
-; Download. This file holds what is chosen and what runs: the package read
-; for display, the picker of depots, the check and the download on their
-; thread, the file dialogs and the update. What is drawn is in gui_view.asm
-; and gui_package.asm.
-
 %define MODULE_GUI
 %define GUI_PART_APP
 %include "gui.inc"
@@ -17,8 +11,6 @@ fst:    resb FrameState_size
 
 section .rodata
     align 8
-; The banner's colours from left to right, and how far across each one is:
-; the blues of the icon's disc.
 global banner_stops:data hidden
 banner_stops:
     dq 0.0
@@ -33,12 +25,6 @@ empty_text:     db 0
 
 section .text
 
-; ---------------------------------------------------------------------------
-; Text
-
-; gui_trimmed(text) -> rax: where the text starts once the white space
-; before it is passed, rdx: its length without the white space after it.
-; A null pointer is an empty text.
 section .text
 public gui_trimmed
 gui_trimmed:
@@ -79,7 +65,6 @@ gui_trimmed:
     sub rdx, rax
     ret
 
-; trim_dup_(text) -> a copy of the text without the white space round it, to free().
 proc trim_dup_
     frame rbx, r12
     call gui_trimmed
@@ -94,11 +79,10 @@ proc trim_dup_
     done
 endproc
 
-; set_text_(buf, text): the Buf holds that text and nothing else.
 proc set_text_
     frame rbx, r12
     mov rbx, rdi
-    ccall strdup, rsi               ; the text may be the Buf's own
+    ccall strdup, rsi
     test rax, rax
     jz oom
     mov r12, rax
@@ -108,8 +92,6 @@ proc set_text_
     done
 endproc
 
-; set_error_(err): say in a few words what went wrong, at the foot of the
-; window. The log has the details.
 proc set_error_
     lvar .text, Buf_size
     frame rbx
@@ -122,10 +104,6 @@ proc set_error_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Choice
-
-; choice_of_(&choice): what is chosen now. The Choice is overwritten.
 proc choice_of_
     frame rbx, r12
     mov rbx, rdi
@@ -152,7 +130,6 @@ proc choice_of_
     done
 endproc
 
-; choice_free_(&choice): free what it holds; it is empty afterwards.
 proc choice_free_
     frame rbx
     mov rbx, rdi
@@ -168,9 +145,6 @@ proc choice_free_
     done
 endproc
 
-; choice_same_place_(&a, &b) -> 1 if they are the same package, read the
-; same time, and the same folder. An empty Choice has no text at all and is
-; the same as one whose texts are empty.
 proc choice_same_place_
     frame rbx, r12
     mov rbx, rdi
@@ -191,7 +165,6 @@ proc choice_same_place_
 .no:
     xor eax, eax
     done
-; Sets the zero flag if two texts are the same, a null pointer being "".
 .same:
     lea rax, [empty_text]
     test rdi, rdi
@@ -205,7 +178,6 @@ proc choice_same_place_
     ret
 endproc
 
-; choice_equal_(&a, &b) -> 1 if they choose the same, depots and all.
 proc choice_equal_
     frame rbx, r12
     mov rbx, rdi
@@ -229,11 +201,6 @@ proc choice_equal_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The depots left out
-
-; gui_take_skip(): the depots the picker's choices leave out become the
-; depots not to download.
 proc gui_take_skip
     frame
     ccall buf_clear, &app+App.skip
@@ -241,7 +208,6 @@ proc gui_take_skip
     done
 endproc
 
-; gui_skip_has(depot) -> 1 if the depot is not to be downloaded.
 section .text
 public gui_skip_has
 gui_skip_has:
@@ -259,7 +225,6 @@ gui_skip_has:
 .end:
     ret
 
-; gui_skip_toggle(depot): leave the depot out, or take it in again.
 proc gui_skip_toggle
     lvar .id
     frame rbx, r12
@@ -267,7 +232,7 @@ proc gui_skip_toggle
     mov rsi, [app+App.skip+Buf.ptr]
     mov r12, [app+App.skip+Buf.len]
     shr r12, 2
-    xor ebx, ebx                    ; where it is, or goes
+    xor ebx, ebx
 .find:
     cmp rbx, r12
     jae .insert
@@ -302,7 +267,6 @@ proc gui_skip_toggle
     done
 endproc
 
-; skip_debug_(buf): append the depots left out, as Rust shows a set: {1, 2}.
 proc skip_debug_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -327,11 +291,6 @@ proc skip_debug_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The picker
-
-; picker_free_(&picker): let go of all it holds; it is empty afterwards. The
-; lookup it drops can then no longer change anything.
 proc picker_free_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -364,9 +323,6 @@ proc picker_free_
     done
 endproc
 
-; picker_new_(&picker, package, mirror or 0): the picker for a package,
-; looking up its app on the mirror if one is given. The Picker is
-; overwritten.
 proc picker_new_
     lvar .record
     frame rbx, r12, r13, r14, r15
@@ -374,7 +330,6 @@ proc picker_new_
     mov r12, rsi
     mov r13, rdx
     ccall memset, rbx, 0, Picker_size
-    ; How big each depot is, in ID order.
     mov r14, [r12+Package.ndepots]
     mov [rbx+Picker.nsizes], r14
     mov rdi, r14
@@ -400,7 +355,6 @@ proc picker_new_
     jmp .size
 .sized:
     ccall qsort, rax, r14, Sized_size, &.by_id
-    ; A package that carries the record needs no lookup.
     ccall appinfo_bundled, r12, &rbp+.record, &rbx+Picker.names
     test eax, eax
     jz .lookup
@@ -446,9 +400,6 @@ proc picker_new_
     ret
 endproc
 
-; picker_use_record_(&picker, package, record or 0): go by the record, or
-; by the depots' files without one, and start over from its first choices.
-; The picker takes the record over.
 proc picker_use_record_
     lvar .line, Buf_size
     lvar .kinds, Buf_size
@@ -468,7 +419,6 @@ proc picker_use_record_
     ccall record_free, [rbx+Picker.record]
     mov [rbx+Picker.record], r13
 .kept:
-    ; The log hears what there is to choose and what is chosen at first.
     bufzero rbp+.line
     bufzero rbp+.kinds
     lea rax, [.s_files]
@@ -522,7 +472,6 @@ proc picker_use_record_
     ccall buf_free, &rbp+.line
     ccall buf_free, &rbp+.kinds
     done
-; Append a text that may be missing, as Rust shows an Option.
 .option:
     sub rsp, 8
     test rsi, rsi
@@ -547,8 +496,6 @@ proc picker_use_record_
     db "Dlc", 0, 0, 0, 0, 0, 0, 0, 0, 0
 endproc
 
-; picker_collect_(&picker, package) -> 1 if the record came, which changes
-; what is chosen. Takes what the lookup has found.
 proc picker_collect_
     lvar .found, Found_size
     lvar .done
@@ -578,23 +525,6 @@ proc picker_collect_
     ccall lookup_is_done, [rbx+Picker.lookup]
     test eax, eax
     jz .end
-    ; It may have found something between the two questions.
-    ccall lookup_found, [rbx+Picker.lookup], &rbp+.found
-    test eax, eax
-    jz .drop
-    cmp qword [rbp+.found+Found.kind], FOUND_RECORD
-    jne .late_name
-    mov rdx, [rbp+.found+Found.record]
-    test rdx, rdx
-    jz .drained
-    ccall picker_use_record_, rbx, r12, rdx
-    mov r13d, 1
-    jmp .drained
-.late_name:
-    ccall names_put, &rbx+Picker.names, [rbp+.found+Found.dlc], [rbp+.found+Found.name]
-    ccall free, [rbp+.found+Found.name]
-    jmp .drained
-.drop:
     ccall lookup_drop, [rbx+Picker.lookup]
     mov qword [rbx+Picker.lookup], 0
 .end:
@@ -602,10 +532,6 @@ proc picker_collect_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The package read for display
-
-; gui_parsed() -> the package last read, if it could be read. Not counted.
 section .text
 public gui_parsed
 gui_parsed:
@@ -616,8 +542,6 @@ gui_parsed:
 .end:
     ret
 
-; selected_() -> the package with only the depots ticked, counted, or 0 if
-; none are or there is no package.
 proc selected_
     frame rbx
     call gui_parsed
@@ -640,9 +564,6 @@ proc selected_
     done
 endproc
 
-; stamp_(path, &stamp): the size and modification time of the file, which
-; change when another file takes its place. Four qwords: whether there is
-; such a file, its size, and the seconds and nanoseconds of its time.
 proc stamp_
     lvar .stat, STAT_SIZE
     frame rbx
@@ -660,13 +581,12 @@ proc stamp_
     mov [rbx+8], rax
     mov rax, [rbp+.stat+ST_MTIME]
     mov [rbx+16], rax
-    mov rax, [rbp+.stat+ST_MTIME+8]
+    mov rax, [rbp+.stat+ST_MTIME_NSEC]
     mov [rbx+24], rax
 .end:
     done
 endproc
 
-; info_clear_(): no package is read.
 proc info_clear_
     frame
     ccall free, [app+App.info_path]
@@ -681,10 +601,6 @@ proc info_clear_
     done
 endproc
 
-; read_info_(downloading) -> 1 if the package was read. Read the package
-; again whenever its path changes, or `reread` or `restat` asks for it, to
-; show what is in it. While a download runs, the package it is downloading
-; stays, and `reread` and `restat` wait for it to end.
 proc read_info_
     lvar .stamp, 32
     lvar .reread
@@ -701,7 +617,7 @@ proc read_info_
     xchg ecx, [app+App.restat]
     mov [rbp+.restat], rcx
     ccall trim_dup_, [app+App.package+Buf.ptr]
-    mov rbx, rax                    ; the path, ours until it is the info's
+    mov rbx, rax
     cmp byte [rbx], 0
     jne .path
     call info_clear_
@@ -719,7 +635,6 @@ proc read_info_
     jne .read
     cmp qword [rbp+.restat], 0
     je .keep
-    ; Has another file taken its place?
     ccall stamp_, rbx, &rbp+.stamp
     mov eax, [app+App.info_has_stamp]
     cmp rax, [rbp+.stamp]
@@ -741,11 +656,8 @@ proc read_info_
     done
 .read:
     ccall log_fmt, "gui: package %q", rbx
-    ; Before it is read, so that a change while it is read is seen next time.
     ccall stamp_, rbx, &rbp+.stamp
     call info_clear_
-    ; A new picker drops the lookup for the package before, which then can
-    ; no longer change anything.
     ccall picker_free_, &app+App.picker
     mov qword [rbp+.text], 0
     ccall read_package, rbx, &rbp+.text
@@ -775,16 +687,12 @@ proc read_info_
     mov [app+App.info_mtime], rax
     mov rax, [rbp+.stamp+24]
     mov [app+App.info_mtime+8], rax
-    ; What was found on disk for the package before is not used for this one.
     inc qword [app+App.reads]
     mov eax, 1
 .end:
     done
 endproc
 
-; collect_lookup_(downloading): take what the lookup of the app's record
-; has found. The record changes what is chosen, so it waits while a
-; download runs.
 proc collect_lookup_
     frame
     test edi, edi
@@ -800,10 +708,6 @@ proc collect_lookup_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The check and the download
-
-; job_run_(job) -> job. What the task's thread does.
 proc job_run_
     frame rbx
     mov rbx, rdi
@@ -812,7 +716,6 @@ proc job_run_
     je .check
     cmp rax, JOB_DOWNLOAD
     je .download
-    ; For tests: a download that fetches nothing and runs until it is paused.
 .idle:
     mov rax, [rbx+Job.progress]
     cmp dword [rax+Progress.stop], 0
@@ -833,7 +736,6 @@ proc job_run_
     done
 endproc
 
-; job_free_(job): let go of what a job holds, what it found included.
 proc job_free_
     frame rbx
     mov rbx, rdi
@@ -847,8 +749,6 @@ proc job_free_
     done
 endproc
 
-; job_new_(kind, package, output) -> a Job. It takes the counted package and
-; the malloc'd output over.
 proc job_new_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -863,7 +763,6 @@ proc job_new_
     done
 endproc
 
-; spawn_(job): run the job on a thread and show its progress.
 proc spawn_
     frame rbx
     mov rbx, rdi
@@ -888,8 +787,6 @@ proc spawn_
     done
 endproc
 
-; previous_() -> what the last check or download found for this package and
-; folder, counted, so that files unchanged since are not read again; or 0.
 proc previous_
     lvar .now, Choice_size
     frame rbx
@@ -908,11 +805,9 @@ proc previous_
     done
 endproc
 
-; gui_start(): the main button was pressed: download.
 proc gui_start
     lvar .skip, Buf_size
     frame rbx, r12, r13
-    ; If another package has taken this one's place, show it instead.
     mov dword [app+App.restat], 1
     ccall read_info_, 0
     test eax, eax
@@ -941,8 +836,6 @@ proc gui_start
     done
 endproc
 
-; check_(): when the package, folder or depots change, find out how much is
-; already downloaded there.
 proc check_
     lvar .now, Choice_size
     lvar .skip, Buf_size
@@ -956,7 +849,6 @@ proc check_
     jnz .end
     cmp qword [app+App.task], 0
     je .idle
-    ; Check again once it stops.
     mov rax, [app+App.progress]
     mov ecx, 1
     xchg ecx, [rax+Progress.stop]
@@ -995,7 +887,6 @@ proc check_
     ccall spawn_, rbx
     jmp .end
 .nothing:
-    ; No depot is ticked, or there is no such folder: nothing is there.
     ccall package_release, r13
     ccall free, r12
     ccall progress_release, [app+App.progress]
@@ -1007,9 +898,6 @@ proc check_
     done
 endproc
 
-; collect_(): keep what a finished task found on disk, or say what went
-; wrong. (The Rust program also has words for a task that crashed; a thread
-; here does not end that way.)
 proc collect_
     frame rbx, r12
     mov rdi, [app+App.task]
@@ -1063,11 +951,6 @@ proc collect_
 .s_early:    db " early", 0
 endproc
 
-; ---------------------------------------------------------------------------
-; File dialogs
-
-; gui_pick(PICK_*): open a file dialog for that, unless one is open. It
-; does not hold the window up: collect_pick_ takes its answer.
 proc gui_pick
     lvar .start
     frame rbx
@@ -1082,7 +965,6 @@ proc gui_pick
 .output:
     cmp ebx, PICK_OUTPUT
     jne .log
-    ; Start in the folder chosen so far, if there is one.
     ccall trim_dup_, [app+App.output+Buf.ptr]
     mov [rbp+.start], rax
     xor esi, esi
@@ -1103,7 +985,6 @@ proc gui_pick
     done
 endproc
 
-; collect_pick_(): take the answer of a file dialog that has closed.
 proc collect_pick_
     lvar .path, Buf_size
     frame rbx, r12
@@ -1116,7 +997,7 @@ proc collect_pick_
     mov ebx, PICK_NONE
     xchg ebx, [app+App.picking]
     cmp eax, UI_DIALOG_CHOSEN
-    jne .free                       ; cancelled
+    jne .free
     cmp ebx, PICK_PACKAGE
     jne .output
     ccall set_text_, &app+App.package, [rbp+.path+Buf.ptr]
@@ -1143,11 +1024,6 @@ proc collect_pick_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Updates. The check is made once, when the window opens, and shows only a
-; newer version.
-
-; What the thread that checks for a newer version does.
 proc update_check_run_
     frame rbx, r12
     mov rbx, rdi
@@ -1160,7 +1036,6 @@ proc update_check_run_
     done
 endproc
 
-; What the thread that installs one does.
 proc update_install_run_
     frame rbx, r12
     mov rbx, rdi
@@ -1195,7 +1070,6 @@ proc check_for_update_
     done
 endproc
 
-; gui_install_update(): install the release on offer, on a thread.
 proc gui_install_update
     frame rbx
     cmp qword [app+App.update], UPDATE_AVAILABLE
@@ -1205,8 +1079,6 @@ proc gui_install_update
     test rax, rax
     jz oom
     mov rbx, rax
-    ; The thread gets a release of its own; the window keeps its copy for
-    ; the version it shows and the page it may have to send people to.
     movdqu xmm0, [app+App.release]
     movdqu [rbx+UpdateJob.release], xmm0
     mov rax, [app+App.release+Version.patch]
@@ -1222,8 +1094,6 @@ proc gui_install_update
     done
 endproc
 
-; update_failed_(message, page or 0): the update went wrong. Takes both
-; malloc'd texts over.
 proc update_failed_
     frame rbx, r12
     mov rbx, rdi
@@ -1236,8 +1106,6 @@ proc update_failed_
     done
 endproc
 
-; collect_update_(): take the result of a finished update check or
-; install. After an install, start the new version and close this window.
 proc collect_update_
     lvar .text, Buf_size
     lvar .path, 4096
@@ -1254,7 +1122,6 @@ proc collect_update_
     bufzero rbp+.text
     cmp qword [app+App.update], UPDATE_INSTALLING
     je .installed
-    ; Nobody asked for the check, so only the log hears that it failed.
     mov qword [app+App.update], UPDATE_IDLE
     mov rax, [rbx+UpdateJob.err]
     test rax, rax
@@ -1295,8 +1162,6 @@ proc collect_update_
     ccall log_fmt, "gui: update failed: %e", r12
     cmp dword [r12+Err.kind], ERR_UNWRITABLE
     jne .brief
-    ; The program's folder cannot be written to: say which, and where the
-    ; new version can be had by hand.
     ccall readlink, "/proc/self/exe", &rbp+.path, 4095
     xor ecx, ecx
     test rax, rax
@@ -1326,12 +1191,6 @@ proc collect_update_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; What the main button does
-
-; gui_next_of(checking, update, done, total) -> NEXT_*. `update` is whether
-; the folder holds another version; `done` and `total` are what the last
-; check or download found.
 section .text
 public gui_next_of
 gui_next_of:
@@ -1360,7 +1219,6 @@ gui_next_of:
 .end:
     ret
 
-; gui_next_label(NEXT_*) -> the main button's label.
 section .text
 public gui_next_label
 gui_next_label:
@@ -1383,10 +1241,6 @@ gui_next_label:
 .resume:   db "Resume", 0
     section .text
 
-; gui_what_to_press(NEXT_*, folder, downloading) -> what a package with
-; nothing to choose says: what to do next, given the main button and
-; whether a folder is chosen. 0 while a check or a download runs, or when
-; everything is downloaded already.
 section .text
 public gui_what_to_press
 gui_what_to_press:
@@ -1416,18 +1270,12 @@ gui_what_to_press:
 .resume:   db "Press Resume to continue.", 0
     section .text
 
-; gui_blue_at(xmm0: across) -> eax: the banner's colour `across` it, from 0
-; at its left to 1 at its right.
 proc gui_blue_at
     frame
     ccall ui_gradient_at, &banner_stops, 4
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; A frame
-
-; before_drawing_(): what a frame does before it draws anything.
 proc before_drawing_
     frame rbx
     call collect_
@@ -1447,7 +1295,6 @@ proc before_drawing_
     sete al
     or cl, al
     mov [fst+FrameState.updating], ecx
-    ; A file dropped on the window is the package, unless one is being downloaded.
     mov rbx, [ui_in+UiInput.dropped]
     test rbx, rbx
     jz .focus
@@ -1457,7 +1304,6 @@ proc before_drawing_
     ccall set_text_, &app+App.package, rbx
     mov dword [app+App.reread], 1
 .focus:
-    ; The package may have been replaced while the window was behind others.
     mov eax, [ui_in+UiInput.focused]
     test eax, eax
     jz .focused
@@ -1474,10 +1320,9 @@ proc before_drawing_
     done
 endproc
 
-; gui_frame(): the window, once. The toolkit calls it for every repaint.
 proc gui_frame
     frame rbx
-    mov rax, ACCENT_AT_BITS
+    mov rax, __float64__(ACCENT_AT)
     movq xmm0, rax
     call gui_blue_at
     ccall ui_set_accent, rax
@@ -1512,7 +1357,6 @@ proc gui_frame
     call gui_central
     call gui_show_log
     call gui_show_depots
-    ; While something runs elsewhere, look in on it four times a second.
     cmp qword [app+App.task], 0
     jne .again
     cmp qword [app+App.picker+Picker.lookup], 0
@@ -1522,11 +1366,10 @@ proc gui_frame
 .again:
     ccall ui_request_repaint_after, 250
 .edges:
-    call gui_resize_edges           ; last, so that the pointer it shows over an edge stays
+    call gui_resize_edges
     done
 endproc
 
-; app_init_(mirror or 0): the window as it opens.
 proc app_init_
     frame rbx
     mov rbx, rdi
@@ -1541,7 +1384,6 @@ proc app_init_
     done
 endproc
 
-; gui_run() -> Err if the window could not be opened; 0 once it has closed.
 proc gui_run
     frame
     ccall app_init_, MIRROR
@@ -1550,17 +1392,11 @@ proc gui_run
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; For tests: what the Rust program's own tests do to its window.
-
-; gui_test_reset(mirror or 0): a window that looks things up on that mirror,
-; or nowhere. Whatever the window before held is let go of.
 proc gui_test_reset
-    frame rbx, r12
+    frame rbx
     mov rbx, rdi
     cmp qword [app+App.progress], 0
     je .fresh
-    ; Stop and wait for what runs.
     mov rax, [app+App.progress]
     mov dword [rax+Progress.stop], 1
     mov rdi, [app+App.task]
@@ -1594,13 +1430,10 @@ proc gui_test_reset
     ccall buf_free, &app+App.log_text
     ccall buf_free, &app+App.log_rows
 .fresh:
-    mov r12, [app+App.mark]         ; the picture is loaded once
     ccall app_init_, rbx
-    mov [app+App.mark], r12
     done
 endproc
 
-; gui_test_open(path): open the package, as typing its path would.
 proc gui_test_open
     frame
     mov rsi, rdi
@@ -1609,8 +1442,6 @@ proc gui_test_open
     done
 endproc
 
-; gui_test_choose(path): choose the package in the file dialog, or drop it
-; on the window, as the next frame takes it.
 proc gui_test_choose
     frame
     mov rsi, rdi
@@ -1619,15 +1450,12 @@ proc gui_test_choose
     done
 endproc
 
-; gui_test_come_back(): bring the window back to the front, as the next
-; frame sees it.
 section .text
 public gui_test_come_back
 gui_test_come_back:
     mov dword [app+App.restat], 1
     ret
 
-; gui_test_set_output(path)
 proc gui_test_set_output
     frame
     mov rsi, rdi
@@ -1635,9 +1463,6 @@ proc gui_test_set_output
     done
 endproc
 
-; gui_test_settle() -> 1 once no check runs, nor a download that was
-; paused; 0 if that took more than ten seconds. Does what a frame does
-; before it draws anything. A download not paused keeps running.
 proc gui_test_settle
     frame rbx, r12
     call now_ms
@@ -1674,8 +1499,6 @@ proc gui_test_settle
     done
 endproc
 
-; gui_test_idle_download(): start a download that fetches nothing and runs
-; until it is paused.
 proc gui_test_idle_download
     frame
     ccall job_new_, JOB_IDLE, 0, 0
@@ -1683,7 +1506,6 @@ proc gui_test_idle_download
     done
 endproc
 
-; gui_test_pause()
 section .text
 public gui_test_pause
 gui_test_pause:
@@ -1691,8 +1513,6 @@ gui_test_pause:
     mov dword [rax+Progress.stop], 1
     ret
 
-; gui_test_chosen_files(buf): append "<depot> <name>\n" for each file that
-; Download would download.
 proc gui_test_chosen_files
     frame rbx, r12, r13, r14, r15
     mov rbx, rdi
@@ -1725,15 +1545,12 @@ proc gui_test_chosen_files
     done
 endproc
 
-; gui_test_progress() -> the Progress the readout shows.
 section .text
 public gui_test_progress
 gui_test_progress:
     mov rax, [app+App.progress]
     ret
 
-; gui_test_has_previous() -> 1 if a check would start from what was found
-; on disk before.
 proc gui_test_has_previous
     frame rbx
     call previous_
@@ -1745,8 +1562,6 @@ proc gui_test_has_previous
     done
 endproc
 
-; gui_test_collect_found() -> 1 if the lookup is still running. Takes what
-; it found.
 proc gui_test_collect_found
     frame
     ccall collect_lookup_, 0
@@ -1756,7 +1571,6 @@ proc gui_test_collect_found
     done
 endproc
 
-; gui_test_record_name() -> the name in the app's record, or 0.
 section .text
 public gui_test_record_name
 gui_test_record_name:
@@ -1768,7 +1582,6 @@ gui_test_record_name:
 .end:
     ret
 
-; gui_test_skip(&count) -> the depots left out, u32 each.
 section .text
 public gui_test_skip
 gui_test_skip:
@@ -1778,16 +1591,12 @@ gui_test_skip:
     mov rax, [app+App.skip+Buf.ptr]
     ret
 
-; gui_test_choices() -> the picker's Choices.
 section .text
 public gui_test_choices
 gui_test_choices:
     lea rax, [app+App.picker+Picker.choices]
     ret
 
-; gui_test_show(package, record or 0): show a package that is in memory,
-; with the record given or by its files, looking nothing up. The window
-; counts the package and takes the record over.
 proc gui_test_show
     frame rbx, r12
     mov rbx, rdi
@@ -1810,7 +1619,6 @@ proc gui_test_show
     done
 endproc
 
-; gui_test_name(dlc, name): the name of a DLC, as a lookup would bring it.
 proc gui_test_name
     frame
     mov rdx, rsi
@@ -1819,12 +1627,10 @@ proc gui_test_name
     done
 endproc
 
-; gui_test_package_frame(): a frame that shows only the package and its
-; choices, as the Rust tests draw them, with no folder chosen.
 proc gui_test_package_frame
     lvar .area, 32
     frame
-    mov rax, ACCENT_AT_BITS
+    mov rax, __float64__(ACCENT_AT)
     movq xmm0, rax
     call gui_blue_at
     ccall ui_set_accent, rax
@@ -1841,8 +1647,6 @@ proc gui_test_package_frame
     done
 endproc
 
-; gui_test_update(UPDATE_*, &version or 0, message or 0, page or 0): put the
-; update in a state, as its threads would.
 proc gui_test_update
     frame rbx, r12, r13, r14
     mov rbx, rdi
@@ -1874,9 +1678,6 @@ proc gui_test_update
     done
 endproc
 
-; gui_test_update_job(installing, err or 0, newer, &version, exe or 0): let
-; a check for a newer version, or an install, end as given: the next frame
-; takes its result as it would a real one's. The window takes the Err over.
 proc gui_test_update_job
     lvar .exe
     frame rbx, r12, r13, r14, r15
@@ -1913,7 +1714,6 @@ proc gui_test_update_job
     ccall task_spawn, &.later, rbx
     mov [app+App.update_task], rax
     done
-; A moment passes, as it would for a real one.
 .later:
     push rbx
     mov rbx, rdi
@@ -1923,22 +1723,18 @@ proc gui_test_update_job
     ret
 endproc
 
-; gui_test_check_for_update(): check for a newer version, as the window does
-; when it opens. This asks the real releases.
 proc gui_test_check_for_update
     frame
     call check_for_update_
     done
 endproc
 
-; gui_test_update_state() -> UPDATE_*
 section .text
 public gui_test_update_state
 gui_test_update_state:
     mov rax, [app+App.update]
     ret
 
-; gui_test_error(text or 0): what went wrong, at the foot of the window.
 proc gui_test_error
     frame rbx
     mov rbx, rdi
@@ -1952,7 +1748,6 @@ proc gui_test_error
     done
 endproc
 
-; gui_test_windows(log open, depots open)
 section .text
 public gui_test_windows
 gui_test_windows:
@@ -1960,7 +1755,6 @@ gui_test_windows:
     mov [app+App.picker+Picker.list_open], esi
     ret
 
-; gui_test_picking() -> the PICK_* whose dialog is open.
 section .text
 public gui_test_picking
 gui_test_picking:

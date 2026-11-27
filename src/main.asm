@@ -1,12 +1,8 @@
-; main.asm - trashpanda: download Steam depots from a manifest package.
-; Given a package it runs in the terminal; without arguments it opens a
-; window.
-
 %define MODULE_MAIN
 %include "defs.inc"
 
-extern depot_ids_fmt                ; download.asm: (buf, package) "[1, 2, 3]"
-extern strings_free                 ; download.asm: (buf) free its C strings and it
+extern depot_ids_fmt
+extern strings_free
 
 %macro zero3 1
     xor eax, eax
@@ -41,7 +37,6 @@ five:       dd 5.0
 
 section .text
 
-; put_(fd, buf): write the Buf's text to the file, then empty the Buf.
 proc put_
     frame rbx
     mov rbx, rsi
@@ -50,7 +45,6 @@ proc put_
     done
 endproc
 
-; fail_(message) -> 1. Say what went wrong, on stderr and in the log.
 proc fail_
     lvar .text, Buf_size
     frame rbx
@@ -64,7 +58,6 @@ proc fail_
     done
 endproc
 
-; fail_err_(err) -> 1. fail_ with an error and all its causes, which it frees.
 proc fail_err_
     lvar .text, Buf_size
     frame rbx
@@ -79,7 +72,6 @@ proc fail_err_
     done
 endproc
 
-; is_(text, short, long) -> 1 if the text is either of the two options.
 proc is_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -98,10 +90,9 @@ proc is_
     done
 endproc
 
-; main(argc, argv) -> the exit code: 0, or 1 after an error.
 proc main
     lvar .text, Buf_size
-    lvar .depots, Buf_size          ; the IDs --depots gave, 4 bytes each
+    lvar .depots, Buf_size
     lvar .lines, Buf_size
     lvar .has_depots
     lvar .package
@@ -216,7 +207,6 @@ proc main
     mov qword [rbp+.depots+Buf.len], 0
     mov qword [rbp+.has_depots], 1
 .depot_id:
-    ; One ID: up to the comma, without the space around it.
     mov rsi, r15
 .id_end:
     movzx eax, byte [rsi]
@@ -227,7 +217,7 @@ proc main
     inc rsi
     jmp .id_end
 .id_trim:
-    mov rbx, rsi                    ; where this one ends
+    mov rbx, rsi
 .trim_start:
     cmp r15, rsi
     jae .trimmed
@@ -262,7 +252,6 @@ proc main
     lea rdi, [.s_log_needs]
     cmp r14d, r12d
     jae .fail
-    ; A second --log: the first file gets what there is so far.
     call .save_log
     mov rax, [r13+r14*8]
     inc r14d
@@ -299,7 +288,6 @@ proc main
     jnz .fail_err
     cmp qword [rbp+.has_depots], 0
     je .listing
-    ; Every depot asked for has to be in the package.
     xor r14d, r14d
 .asked:
     mov rax, r14
@@ -376,7 +364,6 @@ proc main
 .fail:
     call fail_
     mov ebx, eax
-    ; The log is saved when main returns, however it returns.
 .finish:
     call .save_log
     ccall package_release, [rbp+.pkg]
@@ -395,7 +382,6 @@ proc main
     test rax, rax
     jz .saved
     mov rbx, rax
-    ; Only the error itself, not what led to it.
     ccall buf_clear, &rbp+.text
     ccall buf_fmt, &rbp+.text, `Could not save the log to %s: %s\n`, [rbp+.log_file], [rbx+Err.msg]
     ccall put_, 2, &rbp+.text
@@ -404,12 +390,11 @@ proc main
     pop rbx
     ret
 
-; Sets the zero flag if al is white space.
 .is_space:
     cmp al, ' '
     je .space
     lea ecx, [rax-9]
-    cmp ecx, 4                      ; tab, line feed, vertical tab, form feed, carriage return
+    cmp ecx, 4
     ja .space
     cmp eax, eax
 .space:
@@ -425,8 +410,6 @@ proc main
 .s_one_package:  db "give only one package", 0
 endproc
 
-; self_update_() -> the exit code. Replace this program with the newest
-; release, if there is a newer one.
 proc self_update_
     lvar .release, Release_size
     lvar .newer
@@ -472,10 +455,6 @@ proc self_update_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The download, in the terminal
-
-; What the download's thread is given.
 struc CliTask
     .package:   resq 1
     .output:    resq 1
@@ -484,7 +463,6 @@ struc CliTask
     .summary:   resb Summary_size
 endstruc
 
-; The thread: run the download and return its error, if any.
 proc cli_task_
     frame rbx, r12
     mov rbx, rdi
@@ -495,15 +473,12 @@ proc cli_task_
     done
 endproc
 
-; put_padded_(buf, text, width): append the text, with spaces after it up
-; to `width` characters.
 proc put_padded_
     frame rbx, r12, r13
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
     ccall buf_puts, rbx, r12
-    ; Characters, not bytes: those that do not continue another.
 .next:
     movzx eax, byte [r12]
     test al, al
@@ -519,8 +494,6 @@ proc put_padded_
     done
 endproc
 
-; status_line_(buf, progress, meter): append
-; `[#######-----------]  37.5%  11.4/30.4 GiB  48.2 MiB/s  6m 15s left`.
 proc status_line_
     lvar .rates, Rates_size
     lvar .speed, 40
@@ -539,7 +512,7 @@ proc status_line_
     cvttss2si r13, xmm1
     mov eax, 20
     cmp r13, rax
-    cmova r13, rax                  ; how much of the bar is filled
+    cmova r13, rax
     cvtss2sd xmm0, xmm0
     movsd [rbp+.percent], xmm0
     ccall buf_putc, rbx, '['
@@ -565,8 +538,6 @@ proc status_line_
     done
 endproc
 
-; cli_(package, output, jobs) -> the exit code. Run the download on a thread
-; and draw a progress bar on stderr.
 proc cli_
     lvar .task, CliTask_size
     lvar .meter, Meter_size
@@ -574,7 +545,7 @@ proc cli_
     lvar .bar, Buf_size
     lvar .terminal
     lvar .shown
-    lvar .width                     ; length of the progress line now on screen
+    lvar .width
     lvar .last_report
     lvar .finished
     frame rbx, r12, r13, r14
@@ -601,7 +572,6 @@ proc cli_
 .again:
     ccall task_finished, rbx
     mov [rbp+.finished], rax
-    ; The lines the download has added since last time.
 .line:
     ccall progress_line, r12, [rbp+.shown]
     test rax, rax
@@ -632,7 +602,6 @@ proc cli_
     mov [rbp+.width], rax
     jmp .write
 .piped:
-    ; Not a terminal: the bar only at the end, and every half minute.
     call now_ns
     mov r13, rax
     cmp qword [rbp+.finished], 0

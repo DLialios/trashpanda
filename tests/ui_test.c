@@ -1,12 +1,3 @@
-// Exercises the window toolkit (src/ui*.asm) with a stand-in for the real
-// window: the same banner, path fields, package heading, tiles, list,
-// readout and modals, with made-up data, built only from the toolkit.
-//
-//   ui_test [DIR]          run the checks without a screen; pictures go to DIR (default /tmp/tp-ui-out)
-//   ui_test --window [S]   open the real window with the stand-in, and close it after S seconds
-//   ui_test --events       open the real window and send it GTK events of our own making, ending
-//                          with a click on its close button (both for trying the GTK side; under
-//                          GDK_BACKEND=broadway they need no screen)
 #define _GNU_SOURCE
 #include <assert.h>
 #include <math.h>
@@ -140,9 +131,6 @@ int ui_snapshot_png(const char *);
 void buf_puts(Buf *, const char *);
 void buf_clear(Buf *);
 
-// ---------------------------------------------------------------------------
-// The stand-in window.
-
 static Stop blues[] = {{0, 0x0b1830ff}, {0.28, 0x0d2550ff}, {0.68, 0x144b7eff}, {1, 0x1387b8ff}};
 static void *mark;
 static Buf package, output, search;
@@ -171,7 +159,6 @@ static void icon_square(double cx, double cy, double scale, double x0, double y0
     ui_stroke_rect(&r, color, STROKE_MIDDLE, 2 * scale, width);
 }
 
-// gui.rs's draw_icon: from a drawing on a 20 by 20 grid.
 static void draw_icon(int icon, double cx, double cy, double size, uint32_t color, double width) {
     double s = size / 20;
     switch (icon) {
@@ -246,7 +233,6 @@ static void banner(void) {
     }
 }
 
-// A labelled text field filling the row, with a Browse button. Returns the row's height.
 static double path_field(const char *label, const char *hint, Buf *text, double x, double y, double w, int pick) {
     double height = 22;
     Text *words = ui_text(label, REGULAR, TEXT_COLOR, 13, 0, 0);
@@ -286,7 +272,6 @@ static int tile(uint64_t id, const char *text, int chosen, Rect *rect) {
     return bits;
 }
 
-// A row of a list: a round mark or a box to tick, the name, and a size at the right.
 static int list_row(uint64_t id, int tick, int on, const char *name, const char *size, Rect *rect) {
     int bits = ui_interact(id, rect, CLICK);
     if (!ui_visible(rect)) return bits;
@@ -328,7 +313,6 @@ static void readout(double top, double height) {
     Text *number = ui_text("6.2 GiB", BOLD, STRONG, 64, 0, 0);
     double number_y = top + 10;
     ui_text_draw(number, 0, x, number_y);
-    // Beside the foot of the number, from the bottom up.
     double note_x = x + number->w + 8, foot = number_y + number->h - 12;
     Text *note = ui_text("to download", REGULAR, WEAK, 16, 0, 0);
     ui_text_draw(note, 0, note_x, foot - note->h);
@@ -349,7 +333,6 @@ static void readout(double top, double height) {
     draw_icon(ICON_LOG, log_button.x + 20, middle, 20, state->fg_stroke, 1.5);
     ui_tooltip(log_id, log_open ? "Hide the log" : "Show the log");
     if (bits & CLICKED) log_open = !log_open;
-    // A region that cannot be pressed.
     ui_enable_push(0);
     Rect off = {log_button.x - 8 - 70, middle - 9, 70, 18};
     int off_bits = ui_button(ui_id("disabled"), &off, "Disabled", NULL);
@@ -364,7 +347,6 @@ static void central(double top, double bottom) {
     y += path_field("Package", "Choose a package .zip, or drop one on the window", &package, x, y, w, DIALOG_OPEN_ZIP) + 3;
     y += path_field("Download to", "Choose a folder for the game's files", &output, x, y, w, DIALOG_FOLDER) + 3;
     y += 8;
-    // The game's name, its build, and a spinner, lined up on their bottoms.
     Text *name = ui_text("GRAVHOUNDS", BOLD, STRONG, 28, 0, 0);
     ui_text_draw(name, 0, x, y);
     Text *measure = ui_text("Build 26772776", REGULAR, HYPERLINK, 14, 0, 0);
@@ -377,7 +359,6 @@ static void central(double top, double bottom) {
     ui_spinner(&spinner);
     y += name->h + 12;
 
-    // Tiles.
     heading("SYSTEM", NULL, x, y);
     y += 19 + 5;
     double tile_w = floor((w - 8 * 2) / 3);
@@ -389,7 +370,6 @@ static void central(double top, double bottom) {
     }
     y += 52 + 14;
 
-    // A list in a box, with a search field.
     heading("LANGUAGE", ui_fmt("%u to choose from", (uint64_t)13), x, y);
     Rect field = {x + w - 230, y - 3, 230, 24};
     ui_text_edit(ui_id("search"), &field, &search, "Search", 14, 10);
@@ -415,6 +395,8 @@ static void central(double top, double bottom) {
     ui_scroll_end(view.w, count * 36.0);
 }
 
+static uint64_t bits(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
+
 static void show_log(void) {
     Rect body;
     double w = ui_in.w - 2 * 48 - 16, h = ui_in.h - 2 * 48 - 44;
@@ -435,7 +417,7 @@ static void show_log(void) {
     Rows rows = ui_scroll_rows(&view, count, 16);
     for (long r = rows.first; r < rows.end; r++) {
         const char *line = ui_fmt("%10.3f  download: chunk %u of depot 2440761 written at offset %u after a while, and a long tail so that this line is wider than the window",
-                                  (uint64_t)0x3ff0000000000000 /* 1.0 */, (uint64_t)r, (uint64_t)(r * 1048576));
+                                  bits(1.0), (uint64_t)r, (uint64_t)(r * 1048576));
         Text *text = ui_label(line, MONO, TEXT_COLOR, view.x, view.y + r * 16, 12, 0);
         if (text->w > widest) widest = text->w;
     }
@@ -469,7 +451,6 @@ static void show_depots(void) {
         ui_label(ui_fmt("%u", (uint64_t)(2440761 + r)), REGULAR, TEXT_COLOR, view.x + 26, y, 13, 0);
         Text *amount = ui_text(ui_fmt("%H", (uint64_t)(r * 150000000 + 5000)), REGULAR, TEXT_COLOR, 13, 0, 0);
         ui_text_draw(amount, 0, view.x + view.w - amount->w - 12, y);
-        // Tags in small outlined chips.
         const char *words[] = {systems[r % 3], "64-bit", r % 4 ? NULL : "English"};
         double cx = view.x + 26 + 70;
         for (int c = 0; c < 3 && words[c]; c++) {
@@ -484,7 +465,6 @@ static void show_depots(void) {
     ui_modal_end();
 }
 
-// The strips along the window's edges that resize it.
 static void resize_edges(void) {
     if (ui_in.maximized) return;
     double W = ui_in.w, H = ui_in.h, e = 5, c = 14;
@@ -528,9 +508,6 @@ static void demo(void) {
     if (quit_after > 0) ui_request_repaint_after(100);
 }
 
-// A second screen, for what the stand-in has no use for: the words the real
-// window greets with, a scroll area whose bar has room of its own, memory
-// kept under an id, and keys.
 static int key_hits, frames_counted, toggled;
 static double solid_view_w, solid_content[2], solid_first_y;
 
@@ -556,7 +533,7 @@ static void extras(void) {
     int *counter = ui_state(ui_id("counter"), sizeof *counter);
     frames_counted = ++*counter;
     if (ui_key_pressed('s', MOD_CTRL)) key_hits++;
-    if (ui_key_pressed('s', MOD_CTRL)) key_hits += 100;      // Taken already.
+    if (ui_key_pressed('s', MOD_CTRL)) key_hits += 100;
 
     ui_stroke_circle(STRONG, 400, 200, 30, 2);
     Rect wrap = {460, 130, 150, 150};
@@ -566,7 +543,7 @@ static void extras(void) {
     Rect toggle = {340, 250, 60, 18};
     if (ui_selectable(ui_id("toggle"), &toggle, "Toggle", toggled) & CLICKED) toggled = !toggled;
     ui_enable_push(0);
-    ui_enable_push(1);                                       // Still disabled inside a disabled region.
+    ui_enable_push(1);
     Rect inner = {340, 130, 100, 18};
     ui_button(ui_id("inner"), &inner, ui_enabled() ? "enabled" : "disabled twice", NULL);
     ui_enable_pop();
@@ -575,9 +552,6 @@ static void extras(void) {
     ui_clip_get(&clip);
     ui_label(ui_fmt("clip %u x %u", (uint64_t)clip.w, (uint64_t)clip.h), MONO, TEXT_COLOR, 340, 290, 12, 0);
 }
-
-// ---------------------------------------------------------------------------
-// The checks.
 
 static const char *out_dir = "/tmp/tp-ui-out";
 static int failures;
@@ -618,56 +592,47 @@ static int run_checks(void) {
     frames(3);
     png("main-1000x700");
 
-    // What is drawn can be found by its text.
     CHECK(ui_text_count() > 15);
     Rect title = where("Trash Panda"), version = where("v0.4.0");
     CHECK(title.x == 60 && title.h > 30 && title.h < 40 && version.x > title.x + title.w);
     CHECK(ui_text_find("GRAVHOUNDS", NULL) && ui_text_find("Download", NULL) && ui_text_find("6.2 GiB", NULL));
     CHECK(ui_text_find("Choose a package .zip, or drop one on the window", NULL));
     CHECK(!ui_text_find("No such text", NULL));
-    // The fonts are the program's own: the semibold is wider than the regular.
     {
         ui_snapshot_frame(demo);
         Rect bold_rect = where("GRAVHOUNDS");
         CHECK(bold_rect.w > 150 && bold_rect.w < 260 && bold_rect.h > 34 && bold_rect.h < 44);
     }
 
-    // Hovering a tile changes how it looks, and says so.
     Rect windows = where("Windows");
     uint32_t before = pixel("tile-before", (int)windows.x - 40, (int)windows.y);
     hover("Windows");
     CHECK(last_tile_bits & HOVERED);
     uint32_t after = pixel("tile-hover", (int)windows.x - 40, (int)windows.y);
     CHECK(before != after);
-    // Clicking it reports the click once, and chooses it.
     int clicks = tile_clicks;
     press();
     CHECK(last_tile_bits & PRESSED);
     release();
     frames(3);
     CHECK(tile_clicks == clicks + 1 && system_chosen == 0);
-    // A press that leaves before the release is no click.
     hover("macOS");
     press();
     move_to(900, 300);
     release();
     CHECK(tile_clicks == clicks + 1 && system_chosen == 0);
 
-    // Buttons.
     click("Download");
     CHECK(downloads == 1);
     click("Update to 9.9.9");
     CHECK(pill_clicks == 1);
-    // A disabled region ignores clicks, though the pointer is seen on it.
     click("Disabled");
     CHECK(disabled_clicks == 0);
 
-    // A row of the list.
     CHECK(language == 1);
     click("German");
     CHECK(language == 2);
 
-    // The wheel scrolls the list, and its bar shows how far.
     hover("French");
     CHECK(ui_text_find("No extra", NULL));
     Rect list = where("French");
@@ -676,13 +641,11 @@ static int run_checks(void) {
     CHECK(!ui_text_find("No extra", NULL) && ui_text_find("Polish", NULL));
     CHECK(where("French").y == list.y - 90);
     png("list-scrolled");
-    // The bar is at the right of the list; dragging it scrolls back.
     {
         Rect french = where("French");
         double bar_x = ui_in.w - 8 - 6, y0 = french.y + 60;
         move_to(bar_x, y0);
         pixel("list-bar-hover", 0, 0);
-        // Find the handle: the bright pixels down the bar.
         int top = -1, bottom = -1;
         for (int y = 300; y < 590; y++) {
             uint32_t p = pixel(NULL, (int)bar_x, y);
@@ -698,7 +661,6 @@ static int run_checks(void) {
         CHECK(ui_text_find("No extra", NULL));
     }
 
-    // The search field: typing, the caret keys, selecting, the clipboard.
     click("Search");
     CHECK(!ui_text_find("Search", NULL) || search.len == 0);
     type("german");
@@ -713,12 +675,12 @@ static int run_checks(void) {
     key(KEY_RIGHT, 0);
     type("é");
     CHECK(!strcmp(search.ptr, "eérma"));
-    key(KEY_BACKSPACE, 0);                    // One character, though two bytes.
+    key(KEY_BACKSPACE, 0);
     CHECK(!strcmp(search.ptr, "erma"));
     key(KEY_END, 0);
     key(KEY_LEFT, MOD_SHIFT);
     key(KEY_LEFT, MOD_SHIFT);
-    type("X");                                // In place of the two selected.
+    type("X");
     CHECK(!strcmp(search.ptr, "erX"));
     key('a', MOD_CTRL);
     key('c', MOD_CTRL);
@@ -734,13 +696,12 @@ static int run_checks(void) {
     type("ru");
     CHECK(!strcmp(search.ptr, "ru") && ui_text_find("Russian", NULL));
     key(KEY_ESCAPE, 0);
-    type("zzz");                              // It no longer has the keyboard.
+    type("zzz");
     CHECK(!strcmp(search.ptr, "ru"));
     click("ru");
     key('a', MOD_CTRL);
     key(KEY_DELETE, 0);
     CHECK(search.len == 0);
-    // A long path scrolls sideways under the caret.
     click("Choose a package .zip, or drop one on the window");
     CHECK(field_bits & TE_FOCUSED);
     for (int i = 0; i < 12; i++) type("/a/very/long/folder/name");
@@ -752,7 +713,6 @@ static int run_checks(void) {
     key(KEY_ENTER, 0);
     CHECK(!(field_bits & TE_FOCUSED));
 
-    // Browse opens a dialog without holding the frames up; its answer lands in the field.
     {
         Rect browse = where("Browse…");
         click_at(browse.x + 5, browse.y + 5);
@@ -762,13 +722,11 @@ static int run_checks(void) {
         frames(2);
         CHECK(ui_snapshot_dialog_kind() == 0 && package.ptr && !strcmp(package.ptr, "/tmp/2440760.zip"));
     }
-    // A file dropped on the window.
     ui_snapshot_drop("/tmp/dropped.zip");
     frames(2);
     CHECK(!strcmp(package.ptr, "/tmp/dropped.zip"));
     buf_clear(&package);
 
-    // The tooltip appears once the pointer has been on something for a while.
     hover("3 of 3 depots");
     CHECK(!ui_text_find("Show the depots", NULL));
     CHECK(ui_snapshot_requests()->cursor == CURSOR_POINTER);
@@ -779,13 +737,11 @@ static int run_checks(void) {
     png("tooltip");
     move_to(500, 400);
     CHECK(!ui_text_find("Show the depots", NULL));
-    // A disabled thing still says why.
     hover("Disabled");
     ui_snapshot_advance(600);
     frames(2);
     CHECK(ui_text_find("Pause the download first", NULL));
 
-    // The link opens the depots; the modal blocks what is under it.
     click("3 of 3 depots");
     CHECK(depots_open);
     frames(2);
@@ -794,10 +750,9 @@ static int run_checks(void) {
     clicks = tile_clicks;
     {
         Rect middle = where("2440765");
-        click_at(middle.x + 300, middle.y + 4);     // Over a tile or the list, but on the modal.
+        click_at(middle.x + 300, middle.y + 4);
         CHECK(tile_clicks == clicks && language == 2 && downloads == 1);
     }
-    // A box in it ticks and unticks.
     {
         Rect row = where("2440762");
         CHECK(depot_wanted[1] == 1);
@@ -806,12 +761,10 @@ static int run_checks(void) {
         click_at(row.x - 26 + 9, row.y + 9);
         CHECK(depot_wanted[1] == 1);
     }
-    // All / Chosen.
     click("Chosen");
     CHECK(list_all == 0);
     click("All");
     CHECK(list_all == 1);
-    // The wheel scrolls the modal's rows, not the list under it.
     {
         Rect row = where("2440765");
         move_to(row.x + 200, row.y + 5);
@@ -820,7 +773,6 @@ static int run_checks(void) {
         CHECK(where("2440765").y == row.y - 63);
         CHECK(!ui_text_find("German", NULL) || where("German").y > 0);
     }
-    // Dragging its title moves it.
     {
         Rect t = where("Depots");
         move_to(t.x - 100, t.y + 8);
@@ -831,7 +783,6 @@ static int run_checks(void) {
         Rect moved = where("Depots");
         CHECK(fabs(moved.x - (t.x + 37)) <= 1 && fabs(moved.y - (t.y + 21)) <= 1);
         png("modal-moved");
-        // Its close button closes it.
         Rect chosen = where("38 of 40 depots chosen");
         double right = chosen.x - 8 + (ui_in.w - 2 * 48);
         click_at(right - 16, moved.y + 8);
@@ -840,7 +791,6 @@ static int run_checks(void) {
         CHECK(!ui_text_find("Depots", NULL));
     }
 
-    // The log: its button opens it, and it starts at its end.
     {
         Rect d = where("Download");
         click_at(d.x - 60, d.y + 5);
@@ -854,7 +804,6 @@ static int run_checks(void) {
             first |= strstr(ui_text_item(i)->text, "chunk 0 of") != NULL;
         }
         CHECK(last && !first);
-        // It scrolls sideways too.
         Rect e = where("Export log…");
         move_to(e.x + 300, e.y + 200);
         ui_snapshot_wheel(120, -160);
@@ -869,7 +818,6 @@ static int run_checks(void) {
         ui_snapshot_dialog(NULL);
         frames(2);
         CHECK(ui_snapshot_dialog_kind() == 0);
-        // Both modals at once: the later one is on top.
         depots_open = 1;
         frames(3);
         png("modals-both");
@@ -878,7 +826,6 @@ static int run_checks(void) {
         frames(2);
     }
 
-    // The banner: a drag moves the window, a double click maximizes it.
     move_to(400, 20);
     press();
     CHECK(!ui_snapshot_requests()->move);
@@ -886,7 +833,7 @@ static int run_checks(void) {
     frames(1);
     CHECK(ui_snapshot_requests()->move == 1);
     frames(1);
-    CHECK(!ui_snapshot_requests()->move);     // Once.
+    CHECK(!ui_snapshot_requests()->move);
     release();
     move_to(400, 20);
     press(); ui_snapshot_button(0); frames(1);
@@ -896,7 +843,6 @@ static int run_checks(void) {
     frames(2);
     CHECK(ui_in.maximized);
     png("maximized");
-    // Its buttons.
     click_at(ui_in.w - 46 - 23, 26);
     CHECK(!ui_in.maximized);
     move_to(ui_in.w - 3 * 46 + 23, 26);
@@ -911,7 +857,6 @@ static int run_checks(void) {
     frames(1);
     CHECK(ui_snapshot_requests()->close == 1);
     frames(2);
-    // The edges resize, and take the press from what is under them.
     move_to(2, 300);
     CHECK(ui_snapshot_requests()->cursor == CURSOR_N + 2);
     press();
@@ -923,7 +868,6 @@ static int run_checks(void) {
     press();
     release();
     CHECK(downloads == 0);
-    // The link asks for its page.
     hover("Build 26772776");
     press();
     ui_snapshot_button(0);
@@ -931,7 +875,6 @@ static int run_checks(void) {
     CHECK(ui_snapshot_requests()->url && !strcmp(ui_snapshot_requests()->url, "https://steamdb.info/app/2440760/patchnotes/"));
     frames(2);
 
-    // The second screen.
     ui_snapshot_pointer_leave();
     CHECK(ui_snapshot_resize(640, 320) == 0);
     ui_snapshot_frames(extras, 3);
@@ -940,7 +883,7 @@ static int run_checks(void) {
         snprintf(path, sizeof path, "%s/extras.png", out_dir);
         CHECK(ui_snapshot_png(path) == 0);
         Rect t = where("To begin, choose a package and an output folder");
-        CHECK(fabs(t.x - (20 + (600 - t.w) / 2)) <= 1 && t.w < 600 && t.w > 300);   // Centred.
+        CHECK(fabs(t.x - (20 + (600 - t.w) / 2)) <= 1 && t.w < 600 && t.w > 300);
         CHECK(solid_view_w == 290 && solid_content[0] == 290 && solid_content[1] == 600);
         CHECK(frames_counted == 3);
         CHECK(ui_text_find("disabled twice", NULL) && ui_text_find("clip 640 x 320", NULL));
@@ -948,7 +891,6 @@ static int run_checks(void) {
         ui_snapshot_frame(extras);
         ui_snapshot_frame(extras);
         CHECK(key_hits == 1);
-        // The solid bar: the wheel, then a press on its track beside the handle.
         ui_snapshot_pointer(100, 200);
         ui_snapshot_frames(extras, 2);
         ui_snapshot_wheel(0, 100);
@@ -972,7 +914,6 @@ static int run_checks(void) {
         ui_snapshot_pointer_leave();
     }
 
-    // A small window.
     ui_snapshot_pointer_leave();
     CHECK(ui_snapshot_resize(640, 420) == 0);
     frames(3);
@@ -992,7 +933,6 @@ static int run_checks(void) {
     return failures != 0;
 }
 
-// The colour of a pixel of the picture, 0xRRGGBBAA, read back through a PNG.
 #include <cairo.h>
 static uint32_t pixel(const char *name, int x, int y) {
     char path[512];
@@ -1018,10 +958,6 @@ static void *load(const char *path) {
     fclose(f);
     return ui_image_load(data, n);
 }
-
-// ---------------------------------------------------------------------------
-// With a real window (under GDK_BACKEND=broadway there need be no screen):
-// hand GTK events of our own making, and see that they reach the frame.
 
 #include <gtk/gtk.h>
 
@@ -1073,7 +1009,6 @@ static void send_key(guint keyval, guint state) {
 
 static double french_y;
 
-// One step every 150 ms, so that the frames in between take the events in.
 static gboolean script(gpointer data) {
     Rect r = {0};
     (void)data;
@@ -1136,7 +1071,6 @@ static gboolean script(gpointer data) {
     }
     case 9:
         EXPECT(ui_text_find("French", &r) && r.y == french_y - 50);
-        // A file dialog opens and is answered without stopping the frames.
         EXPECT(ui_dialog_open(DIALOG_FOLDER, "/tmp") == 1);
         EXPECT(ui_dialog_open(DIALOG_FOLDER, "/tmp") == 0);
         break;
@@ -1154,7 +1088,6 @@ static gboolean script(gpointer data) {
     case 11: {
         Buf path = {0};
         EXPECT(last_answer == 3 && ui_dialog_poll(&path) == 0);
-        // The close button, as a click on it.
         send_motion(ui_in.w - 23, 26);
         break;
     }
@@ -1184,7 +1117,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--events")) {
         for (int i = 0; i < 40; i++) depot_wanted[i] = 1;
         g_timeout_add(150, script, NULL);
-        quit_after = 1e9;                       // Keep the frames coming.
+        quit_after = 1e9;
         Err *err = ui_run(demo);
         if (err) { printf("could not open the window: %s\n", err->msg); return 1; }
         printf(script_failures || script_step < 13 ? "gtk events: FAILED (%d, stopped at step %d)\n" : "gtk events: ok\n", script_failures, script_step);

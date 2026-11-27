@@ -1,10 +1,3 @@
-// Exercises the download engine (src/download*.asm) against local servers
-// standing in for Steam's, with packages built here. The tests are those of
-// the Rust program's tests.rs for this module, and a few more.
-//
-//   download_test          run the tests
-//   download_test leaks    also count allocations over many runs
-//   download_test scale    also time a package of sixty thousand files
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <assert.h>
@@ -25,10 +18,6 @@
 #include <zlib.h>
 #include <zstd.h>
 
-// Every allocation is counted, to find what is never freed; and with
-// TP_TRACE set, remembered with who made it, to say what was not. Built with
-// -DPLAIN_MALLOC they are left alone, for a run under a heap checker
-// (LD_PRELOAD=libc_malloc_debug.so MALLOC_CHECK_=3).
 static long live;
 static int tracing;
 static struct { void *p; void *who; long when; } *traced;
@@ -89,7 +78,6 @@ static void trace_report(long since) {
     }
 }
 
-// As the .inc files have them.
 typedef struct { char *ptr; size_t len, cap; } Buf;
 typedef struct { void *head, *cur, *end; } Arena;
 typedef struct Err { char *msg; struct Err *cause; int kind, code; } Err;
@@ -149,9 +137,6 @@ extern uint64_t download_retry_delay_ms, download_stall_ms, moved_segment;
 #define CHECK_EQ(got, want) do { long long g_ = (long long)(got), w_ = (long long)(want); \
     if (g_ != w_) { printf("FAILED %s:%d: %s is %lld, not %lld\n", __FILE__, __LINE__, #got, g_, w_); exit(1); } } while (0)
 
-// ---------------------------------------------------------------------------
-// Bytes, and Steam's formats
-
 typedef struct { uint8_t *p; size_t n, cap; } Bytes;
 
 static void put(Bytes *b, const void *data, size_t n) {
@@ -172,7 +157,6 @@ static Bytes repeat(const char *s, int count) {
 }
 static Bytes join(Bytes a, Bytes b) { Bytes out = copy(a.p, a.n); put(&out, b.p, b.n); return out; }
 
-// `size` bytes that look random, different for each `seed`.
 static Bytes noise(uint64_t seed, size_t size) {
     uint64_t state = seed * 0x9E3779B97F4A7C15ull | 1;
     Bytes out = {malloc(size + 1), size, size + 1};
@@ -196,7 +180,6 @@ static void pb_bytes(Bytes *b, uint32_t number, const void *data, size_t n) {
 static const uint8_t KEY[32] = {7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7};
 static const uint8_t IV[16] = {9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9};
 
-// Steam's encryption: the IV encrypted on its own, then the padded content in CBC mode.
 static Bytes encrypt(const void *data, size_t n) {
     Bytes out = {0};
     uint8_t iv[32];
@@ -217,7 +200,6 @@ static Bytes encrypt(const void *data, size_t n) {
     return out;
 }
 
-// A zip of `count` files, stored.
 static Bytes zipped(const char **names, const Bytes *files, int count) {
     Bytes out = {0}, list = {0};
     for (int i = 0; i < count; i++) {
@@ -239,7 +221,6 @@ static Bytes zipped(const char **names, const Bytes *files, int count) {
     return out;
 }
 
-// A chunk as a content server sends it: packed with zstd, then encrypted.
 static Bytes served(const void *data, size_t n) {
     Bytes out = {0};
     uint32_t crc = crc32(0, data, n);
@@ -262,10 +243,6 @@ static char *hex(const uint8_t *data, size_t n) {
     return out;
 }
 
-// ---------------------------------------------------------------------------
-// Servers
-
-// What a server answers with, by chunk SHA-1.
 typedef struct { char sha[41]; Bytes body; } Answer;
 typedef struct { Answer *items; int n; } Answers;
 
@@ -304,9 +281,9 @@ static void answers_free(Answers *answers) {
 typedef struct {
     int fd;
     char url[64];
-    Answers *answers;       // null: 503 for everything
-    int silent;             // take every connection and never answer
-    int delay_ms;           // wait this long before each answer
+    Answers *answers;
+    int silent;
+    int delay_ms;
     int requests;
     pthread_t thread;
     int held[64], nheld;
@@ -360,7 +337,7 @@ static void *serve_all(void *arg) {
         if (fd < 0) return NULL;
         if (server->silent) {
             __sync_fetch_and_add(&server->requests, 1);
-            if (server->nheld < 64) server->held[server->nheld++] = fd;    // Held open, never answered.
+            if (server->nheld < 64) server->held[server->nheld++] = fd;
             continue;
         }
         Connection *c = malloc(sizeof *c);
@@ -396,14 +373,11 @@ static void serve_stop(Server *server) {
     close(server->fd);
     pthread_join(server->thread, NULL);
     for (int i = 0; i < server->nheld; i++) close(server->held[i]);
-    usleep(20000);          // Let the threads answering requests end.
+    usleep(20000);
     free(server);
 }
 
-// ---------------------------------------------------------------------------
-// Packages
-
-static char root[256];      // The scratch folder of this run.
+static char root[256];
 static char *path_in(const char *dir, const char *name) {
     static char paths[8][512];
     static int turn;
@@ -447,15 +421,11 @@ static int exists(const char *path) { struct stat st; return lstat(path, &st) ==
 static int is_dir(const char *path) { struct stat st; return stat(path, &st) == 0 && S_ISDIR(st.st_mode); }
 static int mode_of(const char *path) { struct stat st; CHECK(stat(path, &st) == 0); return st.st_mode & 0777; }
 
-// A file of a depot: its name and the parts it is made of, one chunk each.
 typedef struct { const char *name; Bytes *parts[8]; uint32_t flags; int folder; } File;
 
-// The manifest's record of a file, adding what a server answers for its
-// chunks to `answers`.
 static Bytes mapping(Answers *answers, const File *file) {
     Bytes m = {0}, chunks = {0};
     uint64_t offset = 0;
-    // Steam sorts chunks by SHA-1, not offset: here they are last first.
     int count = 0;
     while (count < 8 && file->parts[count]) count++;
     Bytes each[8] = {{0}};
@@ -487,11 +457,9 @@ static Bytes manifest_of(uint32_t depot, uint64_t id, const Bytes *mappings, int
 
 #define MANIFEST 9876543210123456789ull
 
-// A depot to put in a package.
 typedef struct { uint32_t id; uint64_t manifest; const File *files; int nfiles; int no_key; Bytes raw_extra; } DepotSpec;
 #define DEPOT(id_, ...) ((DepotSpec){id_, MANIFEST, (const File[]){__VA_ARGS__}, sizeof((const File[]){__VA_ARGS__}) / sizeof(File), 0, {0}})
 
-// A package of those depots, read from a zip made here.
 static Package *package_of(Answers *answers, const DepotSpec *depots, int count) {
     Bytes lua = text("-- comment addappid(1, 1, \"not a key\")\naddappid(2862860) -- the app\n");
     const char *names[16];
@@ -531,12 +499,8 @@ static Package *package_of(Answers *answers, const DepotSpec *depots, int count)
 
 static Package *only(Package *package, uint32_t id) { return package_select(package, &id, 1, 1); }
 
-// ---------------------------------------------------------------------------
-// Running downloads
-
 typedef struct { Summary summary; Progress *progress; Err *err; } Run;
 
-// The words of an error and its causes, freed.
 static const char *words(Err *err) {
     static char out[2048];
     out[0] = 0;
@@ -556,7 +520,6 @@ static Run run_with(Package *package, const char *out, size_t jobs, Server **ser
     run.err = download(package, out, jobs, urls, nservers, previous, run.progress, &run.summary);
     return run;
 }
-// A download that has to work; its OnDisk is dropped.
 static Run run_ok(Package *package, const char *out, size_t jobs, Server **servers, int nservers) {
     Run run = run_with(package, out, jobs, servers, nservers, NULL, NULL);
     if (run.err) { printf("download failed: %s\n", words(run.err)); exit(1); }
@@ -584,7 +547,6 @@ static int said(Progress *progress, const char *what) {
     }
     return found;
 }
-// How many files a download said it removed.
 static int removed(Progress *progress) {
     int count = 0;
     for (size_t i = 0; i < progress->lines.len / 8; i++) {
@@ -595,14 +557,12 @@ static int removed(Progress *progress) {
     return count;
 }
 
-// The list of installed files in `out` as "id: a, b; id: c".
 static const char *listed(const char *out) {
     static char words[2048];
     Arena arena = {0};
     Bytes file = read_file(path_in(out, ".trashpanda-installed.json"));
     CHECK(file.p);
     JVal *depots = json_get(json_parse((char *)file.p, file.n, &arena), "depots");
-    // In ID order, as the Rust test has them.
     uint32_t ids[16];
     size_t count = json_len(depots);
     CHECK(count <= 16);
@@ -626,14 +586,12 @@ static const char *listed(const char *out) {
 #define CHECK_STR(got, want) do { const char *g_ = (got), *w_ = (want); \
     if (strcmp(g_, w_)) { printf("FAILED %s:%d:\n  got  %s\n  want %s\n", __FILE__, __LINE__, g_, w_); exit(1); } } while (0)
 
-// Write the list of installed files as an earlier download would have.
 static void save_installed(const char *out, const char *depots_json) {
     char content[2048];
     snprintf(content, sizeof content, "{\n  \"about\": \"x\",\n  \"depots\": %s,\n  \"manifests\": {}\n}\n", depots_json);
     write_file(path_in(out, ".trashpanda-installed.json"), content, strlen(content));
 }
 
-// A three-chunk file, as the Rust tests' fixture.
 typedef struct { Bytes data, parts[3]; uint8_t shas[3][20]; File file; } Fixture;
 static Fixture *fixture(const char *name) {
     Fixture *f = calloc(1, sizeof *f);
@@ -653,9 +611,6 @@ static void fixture_free(Fixture *f) {
     free(f);
 }
 
-// ---------------------------------------------------------------------------
-// The tests
-
 static void filters_content_servers(void) {
     const char *json = "{\"response\": {\"servers\": [\n"
         "{\"type\": \"SteamCache\", \"host\": \"restricted.test\", \"https_support\": \"mandatory\", \"allowed_app_ids\": [1]},\n"
@@ -670,7 +625,6 @@ static void filters_content_servers(void) {
     CHECK_STR(((char **)urls.ptr)[1], "https://b.test");
     for (size_t i = 0; i < urls.len / 8; i++) free(((char **)urls.ptr)[i]);
     urls.len = 0;
-    // Each server once, eight at most, an empty vhost passed over, and other types left out.
     char many[4096] = "{\"response\":{\"servers\":[";
     for (int i = 0; i < 12; i++)
         sprintf(many + strlen(many), "%s{\"type\":\"CDN\",\"vhost\":\"\",\"host\":\"h%d.test\",\"https_support\":\"optional\"}"
@@ -705,14 +659,11 @@ static void meter_reports_network_speed_and_time_left(void) {
     rates_speed_text(&rates, speed); rates_left_text(&rates, left);
     CHECK_STR(speed, "--"); CHECK_STR(left, "--");
 
-    // 40 MiB found on disk and 20 MiB downloaded (10 MiB over the wire) in 2s:
-    // the 40 MiB still to go take 4s at the 10 MiB/s download rate.
     progress->done = 60 * MIB; progress->fetched = 20 * MIB; progress->received = 10 * MIB;
     meter_update(&meter, progress, start + 2 * SECOND, &rates);
     rates_speed_text(&rates, speed); rates_left_text(&rates, left);
     CHECK_STR(speed, "5.0 MiB/s"); CHECK_STR(left, "4s");
 
-    // Ten seconds without data: the old samples age out and the estimate is unknown.
     meter_update(&meter, progress, start + 12 * SECOND, &rates);
     rates_speed_text(&rates, speed); rates_left_text(&rates, left);
     CHECK_STR(speed, "0 B/s"); CHECK_STR(left, "--");
@@ -722,7 +673,6 @@ static void meter_reports_network_speed_and_time_left(void) {
     CHECK(rates.has_left && rates.left == 0.0);
     rates_left_text(&rates, left);
     CHECK_STR(left, "0s");
-    // Times round to the nearest second.
     rates.left = 374.5; rates_left_text(&rates, left); CHECK_STR(left, "6m 15s");
     rates.left = 3725.4; rates_left_text(&rates, left); CHECK_STR(left, "1h 02m");
     buf_free(&meter.samples);
@@ -735,8 +685,6 @@ static void downloads_resumes_and_repairs(void) {
     Bytes none = {0}, one = text("x");
     uint8_t ones[20];
     memset(ones, 1, 20);
-    // A second depot may list the same folder, but not the same file; and a
-    // manifest without a key is skipped.
     Package *package = PACKAGE(&answers,
         DEPOT(123, f->file, {"empty-directory", {0}, 0, 1}, {"empty-file", {0}, 0, 0}),
         {99, MANIFEST, NULL, 0, 1, {0}},
@@ -746,7 +694,7 @@ static void downloads_resumes_and_repairs(void) {
     Buf log = {0};
     log_text(&log);
     CHECK(strstr(log.ptr, "lua| addappid(123, 1, \"<key>\") -- Depot 123"));
-    CHECK(!strstr(log.ptr, hex(KEY, 32)));              // The log must not hold depot keys.
+    CHECK(!strstr(log.ptr, hex(KEY, 32)));
     buf_free(&log);
     Buf lines = {0};
     describe(package, &lines);
@@ -771,7 +719,6 @@ static void downloads_resumes_and_repairs(void) {
     CHECK_EQ(mode_of(target), 0755);
     run_done(&run);
 
-    // A complete download is verified from disk without any requests.
     int before = good->requests;
     run = run_ok(package, out, 2, servers, 2);
     CHECK_EQ(run.summary.reused, 3);
@@ -779,7 +726,6 @@ static void downloads_resumes_and_repairs(void) {
     CHECK(strstr(last_line(run.progress), "Nothing to download; all 3 chunks were already on disk."));
     run_done(&run);
 
-    // Damage inside one chunk: only that chunk is fetched again.
     Bytes damaged = copy(f->data.p, f->data.n);
     damaged.p[f->parts[0].n + 10] ^= 1;
     write_file(target, damaged.p, damaged.n);
@@ -787,14 +733,12 @@ static void downloads_resumes_and_repairs(void) {
     run = run_ok(package, out, 2, servers, 2);
     CHECK_EQ(run.summary.fetched, 1); CHECK_EQ(run.summary.reused, 2);
     CHECK(file_is(target, f->data));
-    // Speed counts network bytes; time left counts content that had to be fetched.
     CHECK_EQ(run.progress->done, f->data.n);
     CHECK_EQ(run.progress->fetched, f->parts[1].n);
     CHECK_EQ(run.progress->received, answer_get(&answers, hex(f->shas[1], 20))->body.n);
     CHECK(strstr(last_line(run.progress), "on average; 2 of 3 chunks were already on disk"));
     run_done(&run);
 
-    // An interrupted file keeps its complete chunks; extra bytes are cut off.
     write_file(target, f->data.p, f->parts[0].n + 100);
     run = run_ok(package, out, 2, servers, 2);
     CHECK_EQ(run.summary.fetched, 2);
@@ -808,7 +752,6 @@ static void downloads_resumes_and_repairs(void) {
     CHECK(file_is(target, f->data));
     run_done(&run);
 
-    // A file that is the same in both is allowed, but not one that differs.
     Package *same = PACKAGE(&answers,
         DEPOT(123, f->file, {"empty-directory", {0}, 0, 1}, {"empty-file", {0}, 0, 0}),
         DEPOT(98, {"empty-directory", {0}, 0, 1}, {"empty-file", {0}, 0, 0}));
@@ -827,12 +770,10 @@ static void downloads_resumes_and_repairs(void) {
     CHECK(run.err && strstr(run.err->msg, "depot 123 lists \"empty-file\" twice"));
     err_free(run.err);
     run_done(&run);
-    // Leaving one of the two depots out avoids the clash.
     Package *alone = only(clash, 123);
     CHECK_EQ(alone->ndepots, 1);
     run = run_ok(alone, out, 2, servers, 2);
     run_done(&run);
-    // No servers at all is an error of its own.
     run = run_with(alone, out, 2, servers, 0, NULL, NULL);
     CHECK(run.err && !strcmp(run.err->msg, "no content servers"));
     err_free(run.err);
@@ -860,10 +801,9 @@ static void failed_chunks_are_reported_and_retried_on_the_next_run(void) {
     err_free(run.err);
     CHECK_EQ(run.progress->done, 8000 + 6400);
     CHECK(said(run.progress, "Chunk of \"game.bin\" failed: http status: 503"));
-    CHECK_EQ(incomplete->requests, 2 + 3);              // Three rounds for the one that is not there.
+    CHECK_EQ(incomplete->requests, 2 + 3);
     run_done(&run);
 
-    // Pausing before anything happens leaves the run unfinished but not failed.
     Server *good = serve(&answers);
     Progress *paused = progress_new();
     paused->stop = 1;
@@ -878,7 +818,6 @@ static void failed_chunks_are_reported_and_retried_on_the_next_run(void) {
     CHECK(file_is(path_in(out, "game.bin"), f->data));
     run_done(&run);
 
-    // Twenty chunks failing ends the run at once.
     Bytes parts[24];
     File files[24];
     for (int i = 0; i < 24; i++) {
@@ -893,13 +832,11 @@ static void failed_chunks_are_reported_and_retried_on_the_next_run(void) {
     Package *big = package_of(&unused, &spec, 1);
     Server *broken = serve(NULL);
     download_retry_delay_ms = 1;
-    // Fifteen files: all fail, fewer than twenty.
     run = run_with(big, temp_dir("fifteen"), 4, &broken, 1, NULL, NULL);
     CHECK(run.err && strstr(run.err->msg, "15 chunks could not be downloaded; try again to fetch them"));
     err_free(run.err);
     run_done(&run);
     package_release(big);
-    // Twenty-four in two depots: it gives up at twenty.
     DepotSpec two[2] = {{123, MANIFEST, files, 12, 0, {0}}, {124, MANIFEST, files + 12, 12, 0, {0}}};
     big = package_of(&unused, two, 2);
     run = run_with(big, temp_dir("twenty"), 1, &broken, 1, NULL, NULL);
@@ -939,7 +876,6 @@ static void a_server_that_never_answers_holds_nothing_up(void) {
     Server *silent = serve_silent(), *good = serve(&answers);
     Server *servers[] = {silent, good};
 
-    // The download gives up on it and moves on to the next server.
     double started = seconds();
     Run run = run_ok(package, out, 1, servers, 2);
     CHECK_EQ(run.summary.fetched, 3);
@@ -947,7 +883,6 @@ static void a_server_that_never_answers_holds_nothing_up(void) {
     CHECK(seconds() - started < 5);
     run_done(&run);
 
-    // Pausing while a request hangs does not wait minutes for it.
     unlink(path_in(out, "game.bin"));
     Job job = {package, out, &silent, 1, progress_new(), {{0}}, 1};
     pthread_t thread;
@@ -968,7 +903,6 @@ static void a_server_that_never_answers_holds_nothing_up(void) {
 }
 
 static void pausing_stops_after_the_chunks_in_flight(void) {
-    // Sixty chunks from a slow server, four at a time.
     Bytes parts[60];
     File files[10];
     memset(files, 0, sizeof files);
@@ -999,12 +933,10 @@ static void pausing_stops_after_the_chunks_in_flight(void) {
     CHECK(job.run.summary.fetched > 0 && job.run.summary.fetched < 60);
     CHECK(job.run.summary.on_disk);
     CHECK(strstr(last_line(job.progress), "Paused. What is on disk is kept; resuming downloads the rest."));
-    // Not complete, so no manifest is recorded yet.
     Bytes list = read_file(path_in(out, ".trashpanda-installed.json"));
     CHECK(list.p && strstr((char *)list.p, "\"manifests\": {}"));
     free(list.p);
     uint64_t first = job.run.summary.fetched;
-    // Resuming, with what the paused run found: the rest, and nothing twice.
     slow->delay_ms = 0;
     int before = slow->requests;
     Run run = run_with(package, out, 4, &slow, 1, job.run.summary.on_disk, NULL);
@@ -1041,12 +973,9 @@ static void updates_in_place_and_removes_what_the_new_version_dropped(void) {
     DepotSpec game1 = DEPOT(123, {"game.bin", {&a, &b, &c}}, {"shrunk.bin", {&f, &g}}, {"Readme.txt", {&readme}},
                             {"old/stale.bin", {&stale}}, {"gone/away.bin", {&gone}});
     DepotSpec french1 = DEPOT(124, {"lang/fr.txt", {&fr}}, {"lang/fr-voice.bin", {&voice}});
-    // The next version changes one chunk, shortens a file, renames one by
-    // case, drops two, adds one, and moves fr.txt from the French depot.
     DepotSpec game2 = DEPOT(123, {"game.bin", {&a, &b2, &c}}, {"shrunk.bin", {&f}}, {"readme.txt", {&readme}},
                             {"new.bin", {&new}}, {"lang/fr.txt", {&fr}});
     DepotSpec french2 = DEPOT(124, {"lang/fr-subtitles.txt", {&subtitles}});
-    // And then fr.txt moves back.
     DepotSpec game3 = DEPOT(123, {"game.bin", {&a, &b2, &c}}, {"shrunk.bin", {&f}}, {"readme.txt", {&readme}},
                             {"new.bin", {&new}});
     DepotSpec french3 = DEPOT(124, {"lang/fr.txt", {&fr}}, {"lang/fr-subtitles.txt", {&subtitles}});
@@ -1057,7 +986,6 @@ static void updates_in_place_and_removes_what_the_new_version_dropped(void) {
     Package *third_game = package_of(&answers, &game3, 1);
     Server *server = serve(&answers);
 
-    // The player's own files, before and after the first download.
     CHECK(mkdir(path_in(out, "saves"), 0777) == 0);
     write_file(path_in(out, "saves/slot1.sav"), "mine", 4);
     Run run = run_ok(first, out, 2, &server, 1);
@@ -1067,8 +995,6 @@ static void updates_in_place_and_removes_what_the_new_version_dropped(void) {
     write_file(path_in(out, "old/notes.txt"), "mine too", 8);
     CHECK_STR(listed(out), "123: Readme.txt, game.bin, gone/away.bin, old/stale.bin, shrunk.bin; 124: lang/fr-voice.bin, lang/fr.txt");
 
-    // The new game depot alone, the French one left unticked: only the
-    // changed and new chunks are fetched, and what it dropped is removed.
     run = run_ok(second_game, out, 2, &server, 1);
     CHECK_EQ(run.summary.fetched, 3); CHECK_EQ(run.summary.reused, 4); CHECK_EQ(removed(run.progress), 3);
     run_done(&run);
@@ -1079,11 +1005,10 @@ static void updates_in_place_and_removes_what_the_new_version_dropped(void) {
     CHECK(!exists(path_in(out, "Readme.txt")) && !exists(path_in(out, "old/stale.bin")) && !exists(path_in(out, "gone")));
     Bytes mine = text("mine"), mine_too = text("mine too");
     CHECK(file_is(path_in(out, "old/notes.txt"), mine_too) && file_is(path_in(out, "saves/slot1.sav"), mine));
-    CHECK(file_is(path_in(out, "lang/fr-voice.bin"), voice));       // A depot not downloaded keeps its files.
+    CHECK(file_is(path_in(out, "lang/fr-voice.bin"), voice));
     const char *game2_files = "123: game.bin, lang/fr.txt, new.bin, readme.txt, shrunk.bin; ";
     CHECK(!strncmp(listed(out), game2_files, strlen(game2_files)));
 
-    // Both: the French depot's dropped file goes, but not the one it gave the game.
     run = run_ok(second, out, 2, &server, 1);
     CHECK_EQ(run.summary.fetched, 1); CHECK_EQ(removed(run.progress), 1);
     run_done(&run);
@@ -1091,8 +1016,6 @@ static void updates_in_place_and_removes_what_the_new_version_dropped(void) {
     CHECK(file_is(path_in(out, "lang/fr.txt"), fr) && file_is(path_in(out, "lang/fr-subtitles.txt"), subtitles));
     CHECK_STR(listed(out), "123: game.bin, lang/fr.txt, new.bin, readme.txt, shrunk.bin; 124: lang/fr-subtitles.txt");
 
-    // Each depot alone: the French one takes fr.txt back, so the game
-    // dropping it must leave it, as the French depot is not downloaded then.
     run = run_ok(third_french, out, 2, &server, 1);
     CHECK_EQ(run.summary.fetched, 0); CHECK_EQ(run.summary.reused, 2); CHECK_EQ(removed(run.progress), 0);
     run_done(&run);
@@ -1109,32 +1032,48 @@ static void updates_in_place_and_removes_what_the_new_version_dropped(void) {
     for (size_t i = 0; i < sizeof all / sizeof *all; i++) free(all[i]->p);
 }
 
+static void an_update_keeps_a_folder_whose_only_file_it_replaces(void) {
+    char *out = temp_dir("folder-update");
+    Bytes old = repeat("old\n", 300), new = repeat("new\n", 200), deep = repeat("deep\n", 100);
+    Answers answers = {0};
+    DepotSpec before = DEPOT(123, {"data/old.bin", {&old}}, {"gone/deep/away.bin", {&deep}});
+    DepotSpec after = DEPOT(123, {"data/new.bin", {&new}});
+    Package *first = package_of(&answers, &before, 1);
+    Package *second = package_of(&answers, &after, 1);
+    Server *server = serve(&answers);
+
+    Run run = run_ok(first, out, 2, &server, 1);
+    run_done(&run);
+    run = run_ok(second, out, 2, &server, 1);
+    CHECK_EQ(run.summary.fetched, 1); CHECK_EQ(removed(run.progress), 2);
+    run_done(&run);
+    CHECK(file_is(path_in(out, "data/new.bin"), new) && !exists(path_in(out, "data/old.bin")) && !exists(path_in(out, "gone")));
+
+    package_release(first); package_release(second);
+    serve_stop(server);
+    answers_free(&answers);
+    free(old.p); free(new.p); free(deep.p);
+}
+
 static void an_update_copies_what_only_moved_instead_of_downloading_it(void) {
     char *out = temp_dir("moved");
     Bytes a = noise(1, WINDOW), b = noise(2, WINDOW), c = noise(3, WINDOW), d = noise(4, WINDOW), e = noise(5, WINDOW),
           f = noise(6, WINDOW), g = noise(7, WINDOW), added = noise(8, WINDOW);
     Bytes start = noise(9, 1000), end = noise(10, 500), new_end = noise(11, 600);
     File old[] = {{"pushed.pak", {&a, &b, &c}}, {"swapped.pak", {&d, &e}}, {"old-name.pak", {&f, &g, &end}}, {"same.pak", {&a}}};
-    // The new version puts 1000 bytes at the start of one file, which pushes
-    // its content up; swaps the two chunks of another; renames a third, with
-    // a new end; and has two chunks a second time, in a new file: one that
-    // the old version has and one that it does not.
     File new[] = {{"pushed.pak", {&start, &a, &b, &c, &added}}, {"swapped.pak", {&e, &d}},
                   {"new-name.pak", {&f, &g, &new_end}}, {"same.pak", {&a}}, {"twice.pak", {&b, &added}}};
     Answers all = {0};
     DepotSpec spec = {123, MANIFEST, new, 5, 0, {0}};
     Package *package = package_of(&all, &spec, 1);
-    // The server has only what the old version does not.
     uint8_t fresh[3][20];
     SHA1(start.p, start.n, fresh[0]); SHA1(added.p, added.n, fresh[1]); SHA1(new_end.p, new_end.n, fresh[2]);
     Answers answers = answers_only(&all, fresh, 3);
     Server *server = serve(&answers);
     Bytes swapped = join(d, e);
 
-    // Once as the window does it, with a check before the download, and once without.
     OnDisk *last = NULL;
     for (int checked = 1; checked >= 0; checked--) {
-        // The old version, as an earlier download left it, and a file of the player's.
         out = temp_dir("moved");
         for (int i = 0; i < 4; i++) {
             Bytes whole = {0};
@@ -1145,7 +1084,6 @@ static void an_update_copies_what_only_moved_instead_of_downloading_it(void) {
         save_installed(out, "{\"123\": [\"pushed.pak\", \"swapped.pak\", \"old-name.pak\", \"same.pak\"]}");
         write_file(path_in(out, "save.dat"), "mine", 4);
 
-        // A check finds what is in place and what is elsewhere, and changes nothing.
         OnDisk *previous = NULL;
         if (checked) {
             Progress *progress = progress_new();
@@ -1158,14 +1096,11 @@ static void an_update_copies_what_only_moved_instead_of_downloading_it(void) {
             progress_release(progress);
         }
 
-        // The download copies those eight chunks and fetches the three new
-        // ones, the one that goes to two places only once.
         Run run = run_with(package, out, 2, &server, 1, previous, NULL);
         CHECK(!run.err);
         CHECK_EQ(run.summary.fetched, 4); CHECK_EQ(run.summary.reused, 9); CHECK_EQ(removed(run.progress), 1);
         CHECK_EQ(run.progress->fetched, (2 << 20) + 1000 + 600);
         CHECK(said(run.progress, "Another 8.0 MiB is in the folder"));
-        // Having been checked, the folder is not searched a second time.
         CHECK_EQ(said(run.progress, "Looking through"), !checked);
         for (int i = 0; i < 5; i++) {
             Bytes whole = {0};
@@ -1185,7 +1120,6 @@ static void an_update_copies_what_only_moved_instead_of_downloading_it(void) {
     }
     CHECK_EQ(server->requests, 6);
 
-    // Run again, there is nothing to do.
     Run run = run_with(package, out, 2, &server, 1, last, NULL);
     CHECK(!run.err);
     CHECK_EQ(run.summary.fetched, 0); CHECK_EQ(run.summary.reused, 13);
@@ -1218,7 +1152,6 @@ static void refuses_to_write_through_symlinks(void) {
     run_done(&run);
     CHECK(!exists(path_in(outside, "game.bin")));
     CHECK_EQ(server->requests, 0);
-    // A check refuses it too.
     Progress *progress = progress_new();
     OnDisk *on_disk = NULL;
     Err *err = download_check(package, output, NULL, progress, &on_disk);
@@ -1248,17 +1181,13 @@ static void checks_what_is_already_downloaded_and_reuses_the_result(void) {
         CHECK_EQ(progress->total, f->data.n); CHECK_EQ(progress->done, want); \
         progress_release(progress); } while (0)
 
-    // Nothing downloaded yet, and checking creates nothing.
     CHECKED(package, NULL, &on_disk, 0);
     ondisk_release(on_disk);
     CHECK(!exists(target) && !exists(path_in(out, ".trashpanda-installed.json")));
 
-    // An interrupted download: the first chunk and part of the second.
     write_file(target, f->data.p, first + 100);
     CHECKED(package, NULL, &on_disk, first);
 
-    // A file that looks unchanged (same length and time) is not read again,
-    // so damage hidden that way goes unnoticed until a fresh check.
     struct stat st;
     CHECK(stat(target, &st) == 0);
     int fd = open(target, O_WRONLY);
@@ -1269,11 +1198,8 @@ static void checks_what_is_already_downloaded_and_reuses_the_result(void) {
     ondisk_release(next);
     CHECKED(package, NULL, &next, 0);
     ondisk_release(next);
-    // A record is only trusted for the depot it was made for: another depot
-    // may have a different file at the same path.
     CHECKED(other, on_disk, &next, 0);
     ondisk_release(next);
-    // A changed file is read again.
     CHECK(pwrite(fd, f->data.p + 10, 1, 10) == 1);
     times[1].tv_sec += 1;
     CHECK(futimens(fd, times) == 0);
@@ -1282,13 +1208,11 @@ static void checks_what_is_already_downloaded_and_reuses_the_result(void) {
     ondisk_release(on_disk);
     on_disk = next;
 
-    // A check that is stopped has no result.
     progress = progress_new();
     progress->stop = 1;
     CHECK(!download_check(package, out, NULL, progress, &next) && !next);
     progress_release(progress);
 
-    // The download takes over the check, and leaves a record of its own.
     Server *server = serve(&answers);
     Run run = run_with(package, out, 1, &server, 1, on_disk, NULL);
     CHECK(!run.err);
@@ -1299,7 +1223,6 @@ static void checks_what_is_already_downloaded_and_reuses_the_result(void) {
     ondisk_release(run.summary.on_disk);
     ondisk_release(on_disk);
     run_done(&run);
-    // A file that cannot be read is an error, with its name.
     CHECK(chmod(target, 0) == 0);
     if (getuid() != 0) {
         progress = progress_new();
@@ -1319,7 +1242,6 @@ static void every_file_is_made_executable_as_steam_makes_it(void) {
     char *out = temp_dir("modes");
     Bytes program = text("a program"), data = text("its data");
     Answers answers = {0};
-    // Neither file is marked executable in the manifest, as is usual.
     File files[] = {{"game.x86_64", {&program}}, {"data/game.pak", {&data}}};
     DepotSpec spec = {123, MANIFEST, files, 2, 0, {0}};
     Package *package = package_of(&answers, &spec, 1);
@@ -1327,7 +1249,6 @@ static void every_file_is_made_executable_as_steam_makes_it(void) {
     Run run = run_ok(package, out, 1, &server, 1);
     run_done(&run);
     CHECK_EQ(mode_of(path_in(out, "game.x86_64")), 0755); CHECK_EQ(mode_of(path_in(out, "data/game.pak")), 0755);
-    // Running again, as a resume or an update does, takes no execute bit away.
     CHECK(chmod(path_in(out, "game.x86_64"), 0644) == 0);
     run = run_ok(package, out, 1, &server, 1);
     run_done(&run);
@@ -1346,12 +1267,10 @@ static void every_file_is_made_executable_as_steam_makes_it(void) {
 
 static void ticking_a_depot_again_still_copies_what_it_has_elsewhere(void) {
     Bytes base = noise(21, WINDOW), dlc = noise(22, WINDOW), moved_in = noise(23, WINDOW);
-    // The DLC's new file takes a chunk from its own old file and one from
-    // the base game's.
     Answers unused = {0}, nothing = {0};
     Package *both = PACKAGE(&unused, DEPOT(123, {"new-base.pak", {&base}}), DEPOT(124, {"new-dlc.pak", {&dlc, &moved_in}}));
     Package *base_only = only(both, 123), *dlc_only = only(both, 124);
-    Server *server = serve(&nothing);       // Everything is on disk.
+    Server *server = serve(&nothing);
     Package *sequences[4][4] = {{both, base_only, both}, {base_only, both}, {dlc_only, base_only, both}, {both, dlc_only, both}};
     Bytes old_base = join(base, moved_in), new_dlc = join(dlc, moved_in);
     for (int s = 0; s < 4; s++) {
@@ -1359,7 +1278,6 @@ static void ticking_a_depot_again_still_copies_what_it_has_elsewhere(void) {
         write_file(path_in(out, "old-base.pak"), old_base.p, old_base.n);
         write_file(path_in(out, "old-dlc.pak"), dlc.p, dlc.n);
         save_installed(out, "{\"123\": [\"old-base.pak\"], \"124\": [\"old-dlc.pak\"]}");
-        // Each check starts from the one before, as the window's do.
         OnDisk *previous = NULL;
         uint64_t elsewhere = 0;
         for (int i = 0; sequences[s][i]; i++) {
@@ -1398,7 +1316,6 @@ static void depots_may_share_a_file_that_is_the_same_in_each(void) {
     char *out = temp_dir("shared-file");
     Bytes cfg = text("dxsupport"), other = text("another dxsupport"), content_data = text("content"), program = text("program");
     Answers answers = {0};
-    // As Team Fortress 2's content depot and its Linux programs' depot do.
     DepotSpec content = DEPOT(440, {"bin/dxsupport.cfg", {&cfg}}, {"tf/game.vpk", {&content_data}});
     DepotSpec linux_ = DEPOT(232253, {"bin/dxsupport.cfg", {&cfg}}, {"hl2_linux", {&program}});
     DepotSpec clash = DEPOT(441, {"bin/dxsupport.cfg", {&other}});
@@ -1409,7 +1326,7 @@ static void depots_may_share_a_file_that_is_the_same_in_each(void) {
 
     Package *package = package_of(&answers, (DepotSpec[]){content, linux_}, 2);
     Run run = run_ok(package, out, 1, &server, 1);
-    CHECK_EQ(run.summary.files, 3); CHECK_EQ(run.summary.fetched, 3);  // The shared file is one file, fetched once.
+    CHECK_EQ(run.summary.files, 3); CHECK_EQ(run.summary.fetched, 3);
     run_done(&run);
     package_release(package);
     CHECK(file_is(path_in(out, "bin/dxsupport.cfg"), cfg));
@@ -1421,8 +1338,6 @@ static void depots_may_share_a_file_that_is_the_same_in_each(void) {
     run_done(&run);
     package_release(package);
 
-    // The file stays while a depot that has it is in the folder, whether or
-    // not that depot is downloaded too, and goes once none has it.
     package = package_of(&answers, &content2, 1);
     run = run_ok(package, out, 1, &server, 1);
     run_done(&run);
@@ -1444,8 +1359,6 @@ static void depots_may_share_a_file_that_is_the_same_in_each(void) {
     free(cfg.p); free(other.p); free(content_data.p); free(program.p);
 }
 
-// A chunk the package has in several places is fetched once and written to
-// each, and files cut short or grown are put right.
 static void one_fetch_fills_every_place_a_chunk_goes(void) {
     char *out = temp_dir("twins");
     Bytes x = repeat("xxxx\n", 3000), y = repeat("yyyy\n", 2000), z = repeat("zz\n", 100);
@@ -1462,7 +1375,6 @@ static void one_fetch_fills_every_place_a_chunk_goes(void) {
     Bytes one = join(x, y);
     put(&one, x.p, x.n);
     CHECK(file_is(path_in(out, "a/one.bin"), one) && file_is(path_in(out, "b/three.bin"), x));
-    // Lose one place of each: the chunk is copied from another place, not fetched.
     unlink(path_in(out, "b/three.bin"));
     CHECK(truncate(path_in(out, "b/c/four.bin"), z.n) == 0);
     run = run_ok(package, out, 3, &server, 1);
@@ -1481,7 +1393,6 @@ static void one_fetch_fills_every_place_a_chunk_goes(void) {
     free(x.p); free(y.p); free(z.p); free(one.p);
 }
 
-// How many lines the session log holds: each is an allocation that stays.
 static long log_lines(void) {
     Buf log = {0};
     log_text(&log);
@@ -1491,8 +1402,6 @@ static long log_lines(void) {
     return count;
 }
 
-// Many runs of everything a download does must leave nothing allocated,
-// but the lines they add to the session log.
 static void nothing_is_left_allocated(void) {
     Bytes a = noise(31, WINDOW), b = noise(32, WINDOW), c = noise(33, 5000), d = noise(34, 700);
     File v1[] = {{"one.pak", {&a, &b}}, {"dir/two.bin", {&c}}, {"gone.bin", {&d}}};
@@ -1520,13 +1429,12 @@ static void nothing_is_left_allocated(void) {
         ondisk_release(on_disk);
         run = run_with(second, out, 3, servers, 2, again, NULL);
         CHECK(!run.err);
-        CHECK_EQ(run.summary.fetched, 1);       // All but the small chunk of the file it dropped is on disk.
+        CHECK_EQ(run.summary.fetched, 1);
         CHECK(file_is(path_in(out, "one.pak"), one) && file_is(path_in(out, "new.bin"), new_bin));
         CHECK(!exists(path_in(out, "gone.bin")));
         ondisk_release(again);
         ondisk_release(run.summary.on_disk);
         run_done(&run);
-        // And the ways it can fail.
         run = run_with(first, out, 2, &broken, 1, NULL, NULL);
         CHECK(run.err);
         err_free(run.err);
@@ -1549,9 +1457,6 @@ static void nothing_is_left_allocated(void) {
     free(a.p); free(b.p); free(c.p); free(d.p); free(one.p); free(new_bin.p);
 }
 
-// Sixty thousand files of four chunks each, most of them the same few
-// chunks over and over: nothing a download does may take time that grows
-// with the square of the files or the chunks.
 static void scales_to_many_files(void) {
     enum { FILES = 60000, KINDS = 5 };
     Bytes kinds[KINDS], payload = {0}, lua = text("addappid(7)\n"), metadata = {0}, manifest = {0};
@@ -1613,7 +1518,6 @@ static void scales_to_many_files(void) {
     double second = seconds() - t0;
     CHECK_EQ(run.summary.reused, 4 * FILES); CHECK_EQ(server->requests, KINDS);
     run_done(&run);
-    // Lose a third of the files: their chunks are still in the others.
     char command[600];
     snprintf(command, sizeof command, "rm -rf '%s'/d0*", out);
     CHECK(system(command) == 0);
@@ -1664,6 +1568,7 @@ int main(int argc, char **argv) {
     a_server_that_never_answers_holds_nothing_up();
     pausing_stops_after_the_chunks_in_flight();
     updates_in_place_and_removes_what_the_new_version_dropped();
+    an_update_keeps_a_folder_whose_only_file_it_replaces();
     an_update_copies_what_only_moved_instead_of_downloading_it();
     refuses_to_write_through_symlinks();
     checks_what_is_already_downloaded_and_reuses_the_result();

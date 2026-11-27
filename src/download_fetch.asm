@@ -1,70 +1,56 @@
-; download_fetch.asm - the download itself: what a run does from start to
-; finish, and the threads that fetch the chunks which are not on disk.
-
 %define MODULE_DOWNLOAD_FETCH
 %include "download.inc"
 
 
-; The open handle of a file being written, shared by the workers writing it
-; and closed after its last queued chunk.
 struc Slot
     .mutex:     resb MUTEX_SIZE
-    .file:      resq 1              ; the file descriptor plus 1; 0 while it is not open
-    .remaining: resq 1              ; how many chunks are still to be written to it
+    .file:      resq 1
+    .remaining: resq 1
 endstruc
 
-; A chunk to fetch: one place it goes, and the other places of a chunk the
-; package has in several, which is fetched once and written to each.
 struc Item
     .t:         resq 1
     .c:         resq 1
-    .twins:     resq 1              ; the first Twin's number plus 1, or 0
-    .last:      resq 1              ; the last one's
+    .twins:     resq 1
+    .last:      resq 1
 endstruc
 ITEM_SHIFT equ 5
 
 struc Twin
     .t:         resq 1
     .c:         resq 1
-    .next:      resq 1              ; the next Twin's number plus 1, or 0
+    .next:      resq 1
 endstruc
 
-; What the workers share.
 struc Work
     .targets:   resq 1
-    .slots:     resq 1              ; a Slot for each target
-    .queue:     resq 1              ; Items, in file and offset order
+    .slots:     resq 1
+    .queue:     resq 1
     .nqueue:    resq 1
     .twins:     resq 1
-    .next:      resq 1              ; the next Item nobody has taken
+    .next:      resq 1
     .failed:    resq 1
-    .fatal:     resq 1              ; the error that ended the run, if one did
-    .reported:  resq 1              ; when the progress was last logged
+    .fatal:     resq 1
+    .reported:  resq 1
     .report_mutex: resb MUTEX_SIZE
     .servers:   resq 1
     .nservers:  resq 1
     .progress:  resq 1
     .written_mutex: resb MUTEX_SIZE
-    .written:   resb Buf_size       ; the (target, chunk) pairs written, 16 bytes each
+    .written:   resb Buf_size
 endstruc
 
-; What one worker keeps to itself.
 struc Worker
     .work:      resq 1
     .http:      resq 1
-    .server:    resq 1              ; counts up; which server it asks next
-    .body:      resb Buf_size       ; a chunk as a server sent it
-    .plain:     resb Buf_size       ; and as it goes into the file
+    .server:    resq 1
+    .body:      resb Buf_size
+    .plain:     resb Buf_size
     .written:   resb Buf_size
 endstruc
 
 section .text
 
-; ---------------------------------------------------------------------------
-; Slots
-
-; slot_write_(slot, path, data, length, offset) -> 0 or the errno. Write to
-; the slot's file, opening it first if no worker has yet.
 proc slot_write_
     frame rbx, r12, r13, r14, r15
     mov rbx, rdi
@@ -94,8 +80,6 @@ proc slot_write_
     done
 endproc
 
-; slot_finish_(slot): one chunk fewer to write to the file; after the last,
-; close it.
 proc slot_finish_
     frame rbx, r12
     mov rbx, rdi
@@ -113,11 +97,6 @@ proc slot_finish_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Workers
-
-; work_abort_(work, err): end the run because of `err`, unless another error
-; already has.
 proc work_abort_
     frame rbx
     mov rbx, rdi
@@ -131,7 +110,6 @@ proc work_abort_
     done
 endproc
 
-; work_wait_(work, ms): sleep that long, but wake as soon as the run is stopped.
 proc work_wait_
     frame rbx, r12
     mov rbx, rdi
@@ -155,8 +133,6 @@ proc work_wait_
     done
 endproc
 
-; work_report_(work): log how far the download has got, if it has not been
-; logged lately.
 proc work_report_
     frame rbx, r12
     mov rbx, rdi
@@ -182,8 +158,6 @@ proc work_report_
     done
 endproc
 
-; fetch_(worker, target, chunk) -> Err. Fetch a chunk into the worker's
-; `plain`: try each server in turn, three rounds, backing off between rounds.
 proc fetch_
     lvar .url, Buf_size
     lvar .hex, 48
@@ -199,7 +173,6 @@ proc fetch_
     mov r14, [rbx+Worker.work]
     mov r15, [r14+Work.progress]
     zero3 rbp+.url
-    ; The chunk's name on the servers is its SHA-1 in hex.
     xor ecx, ecx
     lea rsi, [.digits]
 .hex_next:
@@ -296,8 +269,6 @@ proc fetch_
 .digits: db "0123456789abcdef"
 endproc
 
-; worker_(work, number): fetch queued chunks until none are left or the run
-; stops, and hand over the (target, chunk) pairs written.
 proc worker_
     lvar .wk, Worker_size
     lvar .t
@@ -311,7 +282,7 @@ proc worker_
     lea r15, [rbp+.wk]
     ccall memset, r15, 0, Worker_size
     mov [r15+Worker.work], rbx
-    mov [r15+Worker.server], r12    ; spread the workers over the servers
+    mov [r15+Worker.server], r12
     call download_agent
     mov [r15+Worker.http], rax
 .next:
@@ -324,18 +295,17 @@ proc worker_
     jae .end
     shl rax, ITEM_SHIFT
     add rax, [rbx+Work.queue]
-    mov r12, rax                    ; the item
+    mov r12, rax
     mov r13, [r12+Item.t]
     shl r13, TARGET_SHIFT
-    add r13, [rbx+Work.targets]     ; its target
+    add r13, [rbx+Work.targets]
     mov r14, [r13+Target.entry]
     imul rax, [r12+Item.c], Chunk_size
     mov r14, [r14+Entry.chunks]
-    add r14, rax                    ; its chunk
+    add r14, rax
     ccall fetch_, r15, r13, r14
     test rax, rax
     jnz .failed
-    ; Write it to every place the chunk goes.
     mov rax, [r12+Item.t]
     mov [rbp+.t], rax
     mov rax, [r12+Item.c]
@@ -389,7 +359,6 @@ proc worker_
     ccall work_abort_, rbx, rax
     jmp .finish
 .failed:
-    ; A chunk cut off by the run stopping has not failed.
     mov rcx, [rbx+Work.progress]
     cmp dword [rcx+Progress.stop], 0
     jne .drop
@@ -409,7 +378,6 @@ proc worker_
 .drop:
     ccall err_free, rax
 .finish:
-    ; Whatever came of it, each of its places has one chunk fewer to wait for.
     mov rdi, [r12+Item.t]
     mov rax, [r12+Item.twins]
 .finish_place:
@@ -439,9 +407,6 @@ proc worker_
     ccall buf_free, &r15+Worker.written
     done
 endproc
-
-; ---------------------------------------------------------------------------
-; A run
 
 ; tidy_(target, &cut) -> Err. Give a downloaded file its exact size and its
 ; permissions. `cut` is set to whether it had to be cut short. Every file is
@@ -487,8 +452,6 @@ proc tidy_
     done
 endproc
 
-; make_folders_(plan) -> Err. Make the package's folders, and the folder of
-; each of its files.
 proc make_folders_
     lvar .folder, Buf_size
     lvar .last, Buf_size
@@ -519,7 +482,6 @@ proc make_folders_
     jz .parent
     mov qword [rbp+.folder+Buf.len], 0
     ccall buf_put, &rbp+.folder, r13, rax
-    ; Files come folder by folder, so most have the folder of the one before.
     mov rdx, [rbp+.folder+Buf.len]
     cmp rdx, [rbp+.last+Buf.len]
     jne .create
@@ -543,7 +505,6 @@ proc make_folders_
     done
 endproc
 
-; For each_chunk_: note every chunk that is not in place.
 proc missing_each_
     frame rbx, r12
     test rcx, rcx
@@ -557,19 +518,15 @@ proc missing_each_
     done
 endproc
 
-; download(package, output, jobs, servers, nservers, previous, progress, &summary)
-; -> Err. Download every file of every depot in `package` that is not
-; already in `output`, from the servers given as an array of URLs.
-; `previous` is an earlier check of the same folder, or 0.
 proc download
     lvar .plan, Plan_size
     lvar .work, Work_size
     lvar .stale, Buf_size
-    lvar .missing, Buf_size         ; the (target, chunk) pairs not on disk
+    lvar .missing, Buf_size
     lvar .queue, Buf_size
     lvar .twins, Buf_size
-    lvar .queued, Map_size          ; SHA-1 -> the number of its Item
-    lvar .moved, Buf_size           ; the pairs copied into place
+    lvar .queued, Map_size
+    lvar .moved, Buf_size
     lvar .text, Buf_size
     lvar .package
     lvar .output
@@ -579,14 +536,18 @@ proc download
     lvar .previous
     lvar .summary
     lvar .removed
-    lvar .touched                   ; a byte for each target whose file was written to
+    lvar .touched
     lvar .slots
     lvar .started
     lvar .fetching
     lvar .fetch_time
     lvar .to_fetch
     lvar .chunks
+    lvar .on_disk
+    lvar .chunk
+    lvar .item
     lvar .cut
+    lvar .all_chunks
     lvar .paused
     frame rbx, r12, r13, r14, r15
     mov [rbp+.package], rdi
@@ -612,7 +573,7 @@ proc download
     zero3 rbp+.text
     mov [rbp+.touched], rax
     mov [rbp+.slots], rax
-    xor ebx, ebx                    ; the OnDisk, once there is one
+    xor ebx, ebx
     cmp qword [rbp+.nservers], 0
     jne .plan_it
     ccall err_make, 0, "no content servers"
@@ -631,10 +592,8 @@ proc download
     test rax, rax
     jnz .out
     ccall progress_log, r14, "Output: %s", [rbp+.output]
-    ; Before the list of installed files is brought up to this version.
     ccall installed_updating, [rbp+.output], [rbp+.package]
     mov [r14+Progress.update], eax
-    ; Before the new folders are made: one may be where an old file is.
     ccall installed_begin, [rbp+.output], [rbp+.package], r14, &rbp+.stale, &rbp+.removed
     test rax, rax
     jnz .out
@@ -664,10 +623,10 @@ proc download
     call now_ns
     mov [rbp+.started], rax
 
-    ccall check_files_, r12, r13, [rbp+.previous], r14, &rbp+.cut
+    ccall check_files_, r12, r13, [rbp+.previous], r14, &rbp+.on_disk
     test rax, rax
     jnz .out
-    mov rbx, [rbp+.cut]
+    mov rbx, [rbp+.on_disk]
     test rbx, rbx
     jnz .checked
     ccall progress_log, r14, "Paused while checking what is already downloaded."
@@ -682,8 +641,6 @@ proc download
     mov rcx, [rbp+.summary]
     ccall progress_log, r14, "Already downloaded: %H of %H.", rax, [rcx+Summary.bytes]
 .local:
-    ; What an older version has elsewhere is copied before anything is
-    ; downloaded, as a download may overwrite it.
     mov dword [r14+Progress.local], 1
     lea rdi, [r13+1]
     ccall calloc, rdi, 1
@@ -719,22 +676,13 @@ proc download
 .moved_done:
     cmp dword [r14+Progress.stop], 0
     jne .not_local
-    ; What could not be copied after all is downloaded.
     mov qword [r14+Progress.elsewhere], 0
-    ; Nothing more is wanted from the files this version no longer has.
-    ; Removing the last file of a folder removes the folder too, so make
-    ; the new version's folders again.
     ccall installed_finish, [rbp+.output], [rbp+.package], [rbp+.removed], r14
-    test rax, rax
-    jnz .out
-    ccall make_folders_, &rbp+.plan
     test rax, rax
     jnz .out
 .not_local:
     mov dword [r14+Progress.local], 0
 
-    ; What is left to fetch. A chunk missing in several places is fetched
-    ; once and written to each.
     ccall each_chunk_, r12, r13, rbx, &missing_each_, &rbp+.missing
     mov rax, [rbp+.missing+Buf.len]
     shr rax, 4
@@ -753,7 +701,7 @@ proc download
     cmp r15, [rbp+.missing+Buf.len]
     jae .queued_all
     mov rax, [rbp+.missing+Buf.ptr]
-    mov rcx, [rax+r15]              ; the target's number
+    mov rcx, [rax+r15]
     imul rdx, rcx, Slot_size
     add rdx, [rbp+.slots]
     inc qword [rdx+Slot.remaining]
@@ -761,27 +709,27 @@ proc download
     mov rcx, [r12+rcx+Target.entry]
     imul rdx, [rax+r15+8], Chunk_size
     add rdx, [rcx+Entry.chunks]
-    mov [rbp+.cut], rdx             ; the chunk
+    mov [rbp+.chunk], rdx
     ccall map_entry, &rbp+.queued, rdx, 20
     test rdx, rdx
     jz .twin
     mov rcx, [rbp+.queue+Buf.len]
     shr rcx, ITEM_SHIFT
     mov [rax+MAP_VAL], rcx
-    mov rcx, [rbp+.cut]
+    mov rcx, [rbp+.chunk]
     mov ecx, [rcx+Chunk.size]
     add [rbp+.to_fetch], rcx
     ccall buf_alloc, &rbp+.queue, Item_size
     jmp .place
 .twin:
     mov rax, [rax+MAP_VAL]
-    mov [rbp+.cut], rax             ; the number of its Item
+    mov [rbp+.item], rax
     mov rax, [rbp+.twins+Buf.len]
     xor edx, edx
     mov ecx, Twin_size
     div rcx
-    inc rax                         ; the new Twin's number, plus 1
-    mov rcx, [rbp+.cut]
+    inc rax
+    mov rcx, [rbp+.item]
     shl rcx, ITEM_SHIFT
     add rcx, [rbp+.queue+Buf.ptr]
     mov rdx, [rcx+Item.last]
@@ -836,7 +784,7 @@ proc download
     ccall threads_run, rdi, &worker_, &rbp+.work
     ccall seconds_since_, [rbp+.fetching]
     mov [rbp+.fetch_time], rax
-    call .close_slots               ; close the files of chunks left unfinished
+    call .close_slots
     mov rax, [rbp+.work+Work.written+Buf.len]
     shr rax, 4
     mov r9d, [r14+Progress.stop]
@@ -940,14 +888,14 @@ proc download
     ccall progress_log, r14, "%s Nothing to download; all %u chunks were already on disk.", [rbp+.text+Buf.ptr], rax
     jmp .hand_over
 .fetched:
-    mov [rbp+.cut], rax             ; how many chunks in all
+    mov [rbp+.all_chunks], rax
     mov rax, [r14+Progress.received]
     cvtsi2sd xmm0, rax
     movq xmm1, [rbp+.fetch_time]
     maxsd xmm1, [.least]
     divsd xmm0, xmm1
     cvttsd2si r8, xmm0
-    ccall progress_log, r14, "%s Downloaded %H at %H/s on average; %u of %u chunks were already on disk.", [rbp+.text+Buf.ptr], rax, r8, [r15+Summary.reused], [rbp+.cut]
+    ccall progress_log, r14, "%s Downloaded %H at %H/s on average; %u of %u chunks were already on disk.", [rbp+.text+Buf.ptr], rax, r8, [r15+Summary.reused], [rbp+.all_chunks]
 .hand_over:
     mov rax, [rbp+.summary]
     mov [rax+Summary.on_disk], rbx
@@ -971,7 +919,6 @@ proc download
     mov rax, r15
     done
 
-; Close the files the workers left open: those of chunks left unfinished.
 .close_slots:
     push r15
     xor r15d, r15d

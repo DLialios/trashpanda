@@ -1,26 +1,20 @@
-; rt.inc - the runtime's data layouts and procedures (see rt.asm).
-
 %ifndef RT_INC
 %define RT_INC
 
 %include "macros.inc"
 
-; A growable run of bytes: text, or a vector of fixed-size items. The byte
-; after the last is always there and always 0, so text is a C string too.
 struc Buf
     .ptr:   resq 1
     .len:   resq 1
     .cap:   resq 1
 endstruc
 
-; Memory handed out piecemeal and freed all at once.
 struc Arena
     .head:  resq 1
     .cur:   resq 1
     .end:   resq 1
 endstruc
 
-; A hash map from a run of bytes to 8 bytes. Keys are not copied.
 struc Map
     .ents:  resq 1
     .cap:   resq 1
@@ -28,14 +22,12 @@ struc Map
     .used:  resq 1
 endstruc
 
-; An entry of a Map, as map_get, map_entry and map_iter return it.
 MAP_KEY     equ 0
 MAP_LEN     equ 8
 MAP_HASH    equ 16
 MAP_VAL     equ 24
 MAP_ENT     equ 32
 
-; An error: what went wrong, and the error that caused it, if any.
 struc Err
     .msg:   resq 1
     .cause: resq 1
@@ -44,14 +36,13 @@ struc Err
 endstruc
 
 ERR_OTHER       equ 0
-ERR_IO          equ 1       ; code is the errno
-ERR_STATUS      equ 2       ; code is the HTTP status
+ERR_IO          equ 1
+ERR_STATUS      equ 2
 ERR_TIMEOUT     equ 3
 ERR_CONNECT     equ 4
 ERR_NETWORK     equ 5
-ERR_UNWRITABLE  equ 6       ; the program's folder cannot be written to
+ERR_UNWRITABLE  equ 6
 
-; A thread whose end can be polled.
 struc Task
     .thread: resq 1
     .fn:     resq 1
@@ -85,10 +76,10 @@ cextern pthread_mutex_init
 cextern clock_gettime, nanosleep, time, sysconf, __errno_location
 cextern fork, execv, _exit, waitpid, pipe, dup2
 
-; struct stat on x86-64 Linux.
 ST_MODE     equ 24
 ST_SIZE     equ 48
-ST_MTIME    equ 88          ; seconds; nanoseconds follow at +8
+ST_MTIME    equ 88
+ST_MTIME_NSEC equ 96
 STAT_SIZE   equ 144
 S_IFMT      equ 0o170000
 S_IFDIR     equ 0o040000
@@ -103,7 +94,10 @@ O_EXCL      equ 0o200
 O_TRUNC     equ 0o1000
 O_CLOEXEC   equ 0o2000000
 
+_SC_NPROCESSORS_ONLN equ 84
+
 ENOENT      equ 2
+EINTR       equ 4
 EEXIST      equ 17
 ENOTDIR     equ 20
 

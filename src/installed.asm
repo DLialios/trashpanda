@@ -1,34 +1,29 @@
-; installed.asm - the list, kept in the output folder, of the files each
-; depot put there. When a newer version of a depot is downloaded into the
-; same folder, the files on its list that the new manifest leaves out are
-; removed, once the content the new version still uses has been copied out
-; of them. Files not on the list, such as saves, mods and anything else,
-; are never touched.
-
 %define MODULE_INSTALLED
 %include "defs.inc"
 
-; For each depot, the files it put in the folder, as paths with `/`, and
-; the manifest last downloaded in full. A depot has no manifest while its
-; first download is unfinished, or if the list was made before manifests
-; were recorded.
 struc Inst
-    .arena:     resb Arena_size     ; the names read from the list live here
-    .depots:    resb Buf_size       ; InstDepot each
-    .manifests: resb Buf_size       ; a depot ID and a manifest ID each, 8 bytes apiece
+    .arena:     resb Arena_size
+    .depots:    resb Buf_size
+    .manifests: resb Buf_size
 endstruc
 
 struc InstDepot
     .id:        resq 1
-    .names:     resb Buf_size       ; C strings; a set once inst_names_normalize_ has run
+    .names:     resb Buf_size
 endstruc
 
-; A file an earlier version listed and the package's manifests no longer
-; have, as inst_dropped_ gives them.
+KEY_SIZE equ 16
+
+struc Keyed
+    .key:       resb KEY_SIZE
+    .value:     resq 1
+endstruc
+
 struc Dropped
-    .id:        resq 1              ; the depot
+    .id:        resq 1
     .name:      resq 1
-    .in_way:    resq 1              ; whether it is in the way of the new version's files and folders
+    .in_way:    resq 1
+    .prune:     resq 1
 endstruc
 
 %macro zero3 1
@@ -44,7 +39,6 @@ endstruc
 %endmacro
 
 section .rodata
-; The list's file name in the output folder.
 inst_file:  db ".trashpanda-installed.json", 0
 inst_about: db "The files Trash Panda put in this folder, by depot. When a new version of a depot is "
             db "downloaded here, the files listed for it that the new version does not have are removed. "
@@ -52,10 +46,6 @@ inst_about: db "The files Trash Panda put in this folder, by depot. When a new v
 
 section .text
 
-; ---------------------------------------------------------------------------
-; The list in memory
-
-; inst_free_(list): free everything; the list is empty and usable again.
 proc inst_free_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -75,8 +65,6 @@ proc inst_free_
     done
 endproc
 
-; inst_depot_(list, id) -> the depot's InstDepot, or 0. It stays where it
-; is only until a depot is added.
 inst_depot_:
     mov rax, [rdi+Inst.depots+Buf.ptr]
     mov rcx, [rdi+Inst.depots+Buf.len]
@@ -93,8 +81,6 @@ inst_depot_:
 .end:
     ret
 
-; inst_depot_entry_(list, id) -> the depot's InstDepot, added with no names
-; if the list had none.
 proc inst_depot_entry_
     frame rbx, r12
     mov rbx, rdi
@@ -108,7 +94,6 @@ proc inst_depot_entry_
     done
 endproc
 
-; inst_manifest_(list, id) -> where the depot's ID and manifest are, or 0.
 inst_manifest_:
     mov rax, [rdi+Inst.manifests+Buf.ptr]
     mov rcx, [rdi+Inst.manifests+Buf.len]
@@ -125,7 +110,6 @@ inst_manifest_:
 .end:
     ret
 
-; inst_set_manifest_(list, id, manifest)
 proc inst_set_manifest_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -141,8 +125,6 @@ proc inst_set_manifest_
     done
 endproc
 
-; inst_names_normalize_(names): put a Buf of C strings into byte order and keep
-; one of each, which makes it the set the Rust program keeps.
 proc inst_names_normalize_
     frame rbx, r12, r13, r14, r15
     mov rbx, rdi
@@ -152,8 +134,8 @@ proc inst_names_normalize_
     jb .end
     mov r12, [rbx+Buf.ptr]
     ccall sort_strs, r12, r14
-    mov r13d, 1                     ; the next to look at
-    mov r15d, 1                     ; how many are kept
+    mov r13d, 1
+    mov r15d, 1
 .next:
     cmp r13, r14
     jae .cut
@@ -173,8 +155,6 @@ proc inst_names_normalize_
     done
 endproc
 
-; inst_join_(path, folder, name): the path of `name` in `folder`, as
-; PathBuf::join makes it, in the Buf `path`.
 proc inst_join_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -195,11 +175,6 @@ proc inst_join_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Reading the list
-
-; inst_id_error_(key) -> Err: the key is not a depot ID, and why, in the words
-; Rust has for a number that does not parse.
 proc inst_id_error_
     frame rbx, r12
     mov rbx, rdi
@@ -215,7 +190,7 @@ proc inst_id_error_
 .digit:
     movzx eax, byte [rsi]
     test al, al
-    jz .large                       ; nothing but digits: it was too big
+    jz .large
     sub eax, '0'
     cmp eax, 9
     ja .invalid
@@ -236,9 +211,6 @@ proc inst_id_error_
 .too_large: db "number too large to fit in target type", 0
 endproc
 
-; inst_keys_(object, keys): the keys of a JSON object in byte order, each
-; once, appended to the Buf `keys`: the order serde_json's map has them in.
-; json_get then gives the value that counts for each, the last.
 proc inst_keys_
     frame rbx, r12, r13, r14
     mov rbx, rdi
@@ -258,8 +230,6 @@ proc inst_keys_
     done
 endproc
 
-; inst_parse_(text, length, list) -> Err. Fill an empty list from the text
-; of the file. The JSON goes into the list's arena, and the names stay there.
 proc inst_parse_
     lvar .keys, Buf_size
     lvar .value
@@ -269,6 +239,7 @@ proc inst_parse_
     lvar .count
     lvar .number
     lvar .has
+    lvar .file_name
     frame rbx, r12, r13, r14, r15
     mov rbx, rdx
     zero3 rbp+.keys
@@ -312,8 +283,6 @@ proc inst_parse_
     ccall err_make, 0, "depot %u has no list of files", [rbp+.id]
     jmp .end
 .list:
-    ; Two keys can be the same number, as "7" and "+7" are; the later
-    ; one's files then replace the earlier one's.
     ccall inst_depot_entry_, rbx, [rbp+.id]
     lea r15, [rax+InstDepot.names]
     mov qword [r15+Buf.len], 0
@@ -332,28 +301,19 @@ proc inst_parse_
     ccall err_make, 0, "a file name is not text"
     jmp .end
 .name:
-    ; A name here ends at its first 0, so one with a 0 written into it
-    ; would turn into another name. A backslash in its place keeps the
-    ; whole of it, and it is refused as unsafe just the same.
-    mov rdi, rax
-    mov rcx, rdx
-.nul:
-    test rcx, rcx
-    jz .name_done
-    dec rcx
-    cmp byte [rdi+rcx], 0
-    jne .nul
-    mov byte [rdi+rcx], '\'
-    jmp .nul
-.name_done:
-    ccall buf_push8, r15, rax
+    mov [rbp+.file_name], rax
+    ccall memchr, rax, 0, rdx
+    test rax, rax
+    jz .name_whole
+    ccall log_fmt, "installed: the list of depot %u names a file with a 0 byte in its name; leaving that name out", [rbp+.id]
+    jmp .file
+.name_whole:
+    ccall buf_push8, r15, [rbp+.file_name]
     jmp .file
 .files_done:
     ccall inst_names_normalize_, r15
     jmp .depot
 
-    ; Manifest IDs are text, as JSON numbers cannot hold every one. Older
-    ; lists have none.
 .manifests:
     mov qword [rbp+.keys+Buf.len], 0
     ccall json_get, [rbp+.value], "manifests"
@@ -402,9 +362,6 @@ proc inst_parse_
     done
 endproc
 
-; inst_load_(output, list) -> Err. Read the list in the folder `output`; a
-; folder without one has an empty list. After an error the list is empty
-; too, and needs no freeing.
 proc inst_load_
     lvar .path, Buf_size
     lvar .text, Buf_size
@@ -445,17 +402,12 @@ proc inst_load_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Writing the list
-
-; inst_save_(list, output) -> Err. Write the list into the folder `output`,
-; replacing the old one in a single step. The text is what serde_json
-; writes for it: keys in the byte order of their text, two spaces a level.
 proc inst_save_
     lvar .text, Buf_size
     lvar .path, Buf_size
     lvar .temp, Buf_size
     lvar .order, Buf_size
+    lvar .scratch, Arena_size
     lvar .count
     lvar .index
     frame rbx, r12, r13, r14, r15
@@ -465,23 +417,22 @@ proc inst_save_
     zero3 rbp+.path
     zero3 rbp+.temp
     zero3 rbp+.order
+    zero3 rbp+.scratch
     ccall buf_puts, &rbp+.text, `{\n  "about": `
     ccall json_put_string, &rbp+.text, &inst_about
     ccall buf_puts, &rbp+.text, `,\n  "depots": `
 
-    ; The depots by the text of their IDs: for each, that text and after
-    ; it, 16 bytes on, where the depot is.
     mov r13, [rbx+Inst.depots+Buf.ptr]
     mov r14, [rbx+Inst.depots+Buf.len]
     add r14, r13
 .order_depot:
     cmp r13, r14
     jae .depots_ordered
-    ccall arena_alloc, rbx, 24
+    ccall arena_alloc, &rbp+.scratch, Keyed_size
     mov r15, rax
-    mov [r15+16], r13
-    vcall snprintf, r15, 16, "%lu", [r13+InstDepot.id]
-    ccall buf_push8, &rbp+.order, r15
+    mov [r15+Keyed.value], r13
+    vcall snprintf, &r15+Keyed.key, KEY_SIZE, "%lu", [r13+InstDepot.id]
+    ccall buf_push8, &rbp+.order, &r15+Keyed.key
     add r13, InstDepot_size
     jmp .order_depot
 .depots_ordered:
@@ -506,7 +457,7 @@ proc inst_save_
     mov r15, [rax+r13*8]
     inc r13
     ccall buf_fmt, &rbp+.text, `    "%s": `, r15
-    mov r15, [r15+16]
+    mov r15, [r15-Keyed.key+Keyed.value]
     lea r15, [r15+InstDepot.names]
     ccall inst_names_normalize_, r15
     mov rax, [r15+Buf.len]
@@ -541,8 +492,6 @@ proc inst_save_
 .depots_done:
     ccall buf_puts, &rbp+.text, `,\n  "manifests": `
 
-    ; The manifests the same way: the text of the depot's ID, and 16 bytes
-    ; on, the manifest.
     mov qword [rbp+.order+Buf.len], 0
     mov r13, [rbx+Inst.manifests+Buf.ptr]
     mov r14, [rbx+Inst.manifests+Buf.len]
@@ -550,12 +499,12 @@ proc inst_save_
 .order_manifest:
     cmp r13, r14
     jae .manifests_ordered
-    ccall arena_alloc, rbx, 24
+    ccall arena_alloc, &rbp+.scratch, Keyed_size
     mov r15, rax
     mov rax, [r13+8]
-    mov [r15+16], rax
-    vcall snprintf, r15, 16, "%lu", [r13]
-    ccall buf_push8, &rbp+.order, r15
+    mov [r15+Keyed.value], rax
+    vcall snprintf, &r15+Keyed.key, KEY_SIZE, "%lu", [r13]
+    ccall buf_push8, &rbp+.order, &r15+Keyed.key
     add r13, 16
     jmp .order_manifest
 .manifests_ordered:
@@ -579,16 +528,13 @@ proc inst_save_
     mov rax, [rbp+.order+Buf.ptr]
     mov r15, [rax+r13*8]
     inc r13
-    ccall buf_fmt, &rbp+.text, `    "%s": "%u"`, r15, [r15+16]
+    ccall buf_fmt, &rbp+.text, `    "%s": "%u"`, r15, [r15-Keyed.key+Keyed.value]
     jmp .manifest
 .manifests_close:
     ccall buf_puts, &rbp+.text, `\n  }`
 .manifests_done:
     ccall buf_puts, &rbp+.text, `\n}\n`
 
-    ; Into a new file beside the list, then over it. The new file is
-    ; removed first: one may be left by a crash, and a link put there must
-    ; never be written through.
     ccall inst_join_, &rbp+.path, r12, &inst_file
     ccall buf_fmt, &rbp+.temp, "%s.new", [rbp+.path+Buf.ptr]
     ccall unlink, [rbp+.temp+Buf.ptr]
@@ -626,15 +572,11 @@ proc inst_save_
     ccall buf_free, &rbp+.path
     ccall buf_free, &rbp+.temp
     ccall buf_free, &rbp+.order
+    ccall arena_free, &rbp+.scratch
     mov rax, r15
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; What a new version drops
-
-; inst_files_(depot, names): append the names of a depot's files to the
-; Buf `names`. They are the manifest's own strings, not copies.
 proc inst_files_
     frame rbx, r12, r13
     mov r12, [rdi+Depot.entries]
@@ -654,11 +596,7 @@ proc inst_files_
     done
 endproc
 
-; inst_fold_(arena, name, length) -> a copy of the name without case, for
-; comparing names as a disk that ignores case does. Only A to Z are
-; folded, where Rust's to_lowercase folds every letter there is: names
-; that differ only in the case of other letters count as different here.
-proc inst_fold_
+proc inst_fold_ascii_
     frame rbx
     call arena_dup
     mov rbx, rax
@@ -667,7 +605,6 @@ proc inst_fold_
     done
 endproc
 
-; inst_package_has_(package, id) -> whether the package has a depot with that ID.
 inst_package_has_:
     mov rax, [rdi+Package.depots]
     mov rcx, [rdi+Package.ndepots]
@@ -687,16 +624,11 @@ inst_package_has_:
     mov eax, 1
     ret
 
-; inst_dropped_(list, package, out, scratch): the files the list has for the
-; depots of the package that its manifests no longer have, appended to the
-; Buf `out` as Dropped: the depot, the name, and whether the file is in the
-; way of the new version's own files and folders. `scratch` is an arena
-; for the names without case.
 proc inst_dropped_
-    lvar .wanted, Map_size          ; every file of the package, as named
-    lvar .others, Map_size          ; the files of depots not in the package, without case
-    lvar .files, Map_size           ; the new version's files, without case
-    lvar .folders, Map_size         ; and its folders, named or implied
+    lvar .wanted, Map_size
+    lvar .others, Map_size
+    lvar .files, Map_size
+    lvar .folders, Map_size
     lvar .list
     lvar .package
     lvar .out
@@ -705,6 +637,7 @@ proc inst_dropped_
     lvar .name
     lvar .length
     lvar .in_way
+    lvar .prune
     frame rbx, r12, r13, r14, r15
     mov [rbp+.list], rdi
     mov [rbp+.package], rsi
@@ -715,11 +648,6 @@ proc inst_dropped_
     zero4 rbp+.files
     zero4 rbp+.folders
 
-    ; A file another depot in the package has, which may have moved there,
-    ; is kept: so every file of the package is wanted. On a disk that
-    ; ignores case, an old "Foo.dat" is the new "foo.dat", so what is in
-    ; the way is told without case: taking a file for one in the way only
-    ; means downloading what it might have held.
     xor r12d, r12d
 .depot:
     mov rax, [rbp+.package]
@@ -737,7 +665,7 @@ proc inst_dropped_
     jnz .entry_fold
     ccall map_entry, &rbp+.wanted, [r13+Entry.name], [r13+Entry.namelen]
 .entry_fold:
-    ccall inst_fold_, [rbp+.scratch], [r13+Entry.name], [r13+Entry.namelen]
+    ccall inst_fold_ascii_, [rbp+.scratch], [r13+Entry.name], [r13+Entry.namelen]
     mov r15, rax
     xor ebx, ebx
 .entry_slash:
@@ -759,8 +687,6 @@ proc inst_dropped_
     dec r14
     jmp .entry
 
-    ; The files of depots not being downloaded now must stay, whatever
-    ; case they are written in, as nothing would bring them back.
 .listed:
     mov rax, [rbp+.list]
     mov r12, [rax+Inst.depots+Buf.ptr]
@@ -780,7 +706,7 @@ proc inst_dropped_
     jae .other_next
     ccall strlen, [r14]
     mov rbx, rax
-    ccall inst_fold_, [rbp+.scratch], [r14], rbx
+    ccall inst_fold_ascii_, [rbp+.scratch], [r14], rbx
     ccall map_entry, &rbp+.others, rax, rbx
     add r14, 8
     jmp .other_name
@@ -817,13 +743,11 @@ proc inst_dropped_
     ccall map_get, &rbp+.wanted, [rbp+.name], rbx
     test rax, rax
     jnz .drop_name
-    ccall inst_fold_, [rbp+.scratch], [rbp+.name], rbx
+    ccall inst_fold_ascii_, [rbp+.scratch], [rbp+.name], rbx
     mov r15, rax
     ccall map_get, &rbp+.others, r15, rbx
     test rax, rax
     jnz .drop_name
-    ; In the way: where the new version has a file or a folder, or under
-    ; what is now a file.
     mov qword [rbp+.in_way], 1
     ccall map_get, &rbp+.files, r15, rbx
     test rax, rax
@@ -846,9 +770,25 @@ proc inst_dropped_
 .drop_clear:
     mov qword [rbp+.in_way], 0
 .drop_push:
+    mov qword [rbp+.prune], 0
+    xor ebx, ebx
+.prune_slash:
+    cmp rbx, [rbp+.length]
+    jae .prune_counted
+    cmp byte [r15+rbx], '/'
+    jne .prune_step
+    ccall map_get, &rbp+.folders, r15, rbx
+    test rax, rax
+    jnz .prune_step
+    inc qword [rbp+.prune]
+.prune_step:
+    inc rbx
+    jmp .prune_slash
+.prune_counted:
     ccall buf_push8, [rbp+.out], [rbp+.id]
     ccall buf_push8, [rbp+.out], [rbp+.name]
     ccall buf_push8, [rbp+.out], [rbp+.in_way]
+    ccall buf_push8, [rbp+.out], [rbp+.prune]
     jmp .drop_name
 .end:
     ccall map_free, &rbp+.wanted
@@ -858,8 +798,6 @@ proc inst_dropped_
     done
 endproc
 
-; inst_existing_(output, name) -> the path of the file `name` in `output`, to
-; free(), if it is safe and there is one; else 0.
 proc inst_existing_
     lvar .path, Buf_size
     lvar .stat, STAT_SIZE
@@ -886,11 +824,6 @@ proc inst_existing_
     done
 endproc
 
-; inst_remove_(output, name, progress, &removed) -> 0 or the errno. Remove the
-; file `name` from `output`, then the folders that leaves empty; `removed`
-; is set to whether a file was removed. An error means the file is still
-; there and worth trying again; a name that is unsafe, or no longer a
-; file, is not.
 proc inst_remove_
     lvar .path, Buf_size
     lvar .stat, STAT_SIZE
@@ -898,17 +831,19 @@ proc inst_remove_
     frame rbx, r12, r13, r14, r15
     mov r12, rdi
     mov r13, rsi
-    mov r14, rdx
-    mov [rbp+.removed], rcx
-    mov qword [rcx], 0
+    mov rbx, rdx
+    mov r14, rcx
+    mov [rbp+.removed], r8
+    mov qword [r8], 0
     xor r15d, r15d
     zero3 rbp+.path
     ccall destination, r12, r13, &rbp+.path
     test rax, rax
     jz .look
-    mov rbx, rax
-    ccall progress_log, r14, "Not removing %q: %e", r13, rbx
-    ccall err_free, rbx
+    mov r15, rax
+    ccall progress_log, r14, "Not removing %q: %e", r13, r15
+    ccall err_free, r15
+    xor r15d, r15d
     jmp .end
 .look:
     ccall lstat, [rbp+.path+Buf.ptr], &rbp+.stat
@@ -938,42 +873,16 @@ proc inst_remove_
     mov rax, [rbp+.removed]
     mov qword [rax], 1
     ccall log_fmt, "installed: removed %q", [rbp+.path+Buf.ptr]
-    ; The download makes the new version's folders after this, so removing
-    ; one here is harmless. The output folder itself always stays: rbx is
-    ; the length of its path without the slashes that may end it.
-    ccall strlen, r12
-    mov rbx, rax
-.output_slash:
-    cmp rbx, 1
-    jbe .parents
-    cmp byte [r12+rbx-1], '/'
-    jne .parents
-    dec rbx
-    jmp .output_slash
-.parents:
     mov r13, [rbp+.path+Buf.ptr]
 .parent:
+    test rbx, rbx
+    jz .end
+    dec rbx
     ccall path_parent, r13
-    test rax, rax
-    jz .end
-.parent_slash:
-    cmp rax, 1
-    jbe .parent_cut
-    cmp byte [r13+rax-1], '/'
-    jne .parent_cut
-    dec rax
-    jmp .parent_slash
-.parent_cut:
     mov byte [r13+rax], 0
-    cmp rax, rbx
-    jne .rmdir
-    ccall memcmp, r13, r12, rbx
-    test eax, eax
-    jz .end
-.rmdir:
     ccall rmdir, r13
     test eax, eax
-    jnz .end                        ; not empty
+    jnz .end
     ccall log_fmt, "installed: removed the empty folder %q", r13
     jmp .parent
 .end:
@@ -982,16 +891,6 @@ proc inst_remove_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Before and after a download
-
-; inst_sweep_(output, package, progress, all, kept, &removed) -> Err. List the
-; package's files, and remove the files that an earlier download of its
-; depots put in `output` and the new version no longer has: all of them if
-; `all`, else only those in the way of the new version's, and then the
-; paths of the others that are there are appended to the Buf `kept`, to
-; free(). `removed` is added to for each file removed. Depots not in the
-; package keep their files.
 proc inst_sweep_
     lvar .list, Inst_size
     lvar .dropped, Buf_size
@@ -1006,6 +905,7 @@ proc inst_sweep_
     lvar .removed
     lvar .was_removed
     lvar .id
+    lvar .prune
     frame rbx, r12, r13, r14, r15
     mov [rbp+.output], rdi
     mov [rbp+.package], rsi
@@ -1024,7 +924,6 @@ proc inst_sweep_
     ccall progress_log, [rbp+.progress], "%e. Starting a new list, so files an older version left behind stay.", rbx
     ccall err_free, rbx
 .loaded:
-    ; For the session log: the depots the list has, in the order of their IDs.
     mov r12, [rbp+.list+Inst.depots+Buf.ptr]
     mov r13, [rbp+.list+Inst.depots+Buf.len]
     add r13, r12
@@ -1058,8 +957,6 @@ proc inst_sweep_
     mov qword [rbp+.dropped+Buf.len], 0
 
     ccall inst_dropped_, &rbp+.list, [rbp+.package], &rbp+.dropped, &rbp+.scratch
-    ; From here the list has, for each depot of the package, its files in
-    ; this version.
     xor r12d, r12d
 .depot:
     mov rax, [rbp+.package]
@@ -1086,13 +983,13 @@ proc inst_sweep_
     mov [rbp+.id], rax
     mov r14, [r12+Dropped.name]
     mov r15, [r12+Dropped.in_way]
+    mov rax, [r12+Dropped.prune]
+    mov [rbp+.prune], rax
     add r12, Dropped_size
     cmp qword [rbp+.all], 0
     jne .remove
     test r15, r15
     jnz .remove
-    ; Not in the way: it stays for now, as the download may copy content
-    ; out of it.
     ccall inst_existing_, [rbp+.output], r14
     test rax, rax
     jz .relist
@@ -1103,14 +1000,13 @@ proc inst_sweep_
     jmp .relist
 .unkept:
     ccall free, rax
-    ; Whatever stays on disk stays on the list, for a later run to remove.
 .relist:
     ccall inst_depot_entry_, &rbp+.list, [rbp+.id]
     lea rdi, [rax+InstDepot.names]
     ccall buf_push8, rdi, r14
     jmp .each
 .remove:
-    ccall inst_remove_, [rbp+.output], r14, [rbp+.progress], &rbp+.was_removed
+    ccall inst_remove_, [rbp+.output], r14, [rbp+.prune], [rbp+.progress], &rbp+.was_removed
     test eax, eax
     jz .gone
     ccall err_io, rax
@@ -1143,14 +1039,6 @@ proc inst_sweep_
     done
 endproc
 
-; installed_begin(output, package, progress, stale, &removed) -> Err. Get
-; `output` ready for `package`: list its files, and remove the files that
-; an earlier download of its depots put there and that are in the way of
-; the new version's. The paths of the other files of the earlier version
-; that the new one no longer has are appended to the Buf `stale`, to
-; free(): installed_finish removes them, and until then the download may
-; copy content out of them. `removed` is set to how many files were removed.
-; After an error `stale` may hold paths all the same.
 proc installed_begin
     frame
     mov qword [r8], 0
@@ -1161,9 +1049,6 @@ proc installed_begin
     done
 endproc
 
-; installed_finish(output, package, before, progress) -> Err. Remove the
-; files installed_begin left, and say how many were removed, counting the
-; `before` that installed_begin removed.
 proc installed_finish
     lvar .removed
     frame
@@ -1176,8 +1061,6 @@ proc installed_finish
     done
 endproc
 
-; installed_complete(output, package) -> Err. Record that the depots of
-; `package` are now in `output` in full.
 proc installed_complete
     lvar .list, Inst_size
     frame rbx, r12, r13, r14
@@ -1205,9 +1088,6 @@ proc installed_complete
     done
 endproc
 
-; installed_leftovers(output, package, paths): the files in `output` that a
-; download of `package` will remove, except those it removes before
-; anything else, appended to the Buf `paths`, to free(). Changes nothing.
 proc installed_leftovers
     lvar .list, Inst_size
     lvar .dropped, Buf_size
@@ -1245,9 +1125,6 @@ proc installed_leftovers
     done
 endproc
 
-; installed_updating(output, package) -> whether `output` holds another
-; version of a depot in `package`, so that downloading the package there
-; updates it. Changes nothing.
 proc installed_updating
     lvar .list, Inst_size
     lvar .files, Buf_size
@@ -1275,8 +1152,6 @@ proc installed_updating
     cmp rax, [r12+Depot.manifest]
     jne .yes
     jmp .next
-    ; A list from before manifests were recorded, or of a first download
-    ; not yet finished: another version shows only in the files it lists.
 .by_files:
     mov esi, [r12+Depot.id]
     ccall inst_depot_, &rbp+.list, rsi

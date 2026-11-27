@@ -1,12 +1,15 @@
-; ui_draw.asm - drawing: shapes and images with cairo, text with pango.
-; The fonts are Noto Sans and its semibold, carried in the program and
-; handed to fontconfig, so that the window looks the same on every system.
-
 %define MODULE_UI
 %define UI_PART_DRAW
 %include "ui.inc"
 
-PANGO_SCALE equ 1024
+PANGO_SCALE             equ 1024
+PANGO_WEIGHT_SEMIBOLD   equ 600
+PANGO_ELLIPSIZE_END     equ 3
+PANGO_WRAP_WORD_CHAR    equ 2
+PANGO_ALIGN_CENTER      equ 1
+CAIRO_STATUS_READ_ERROR equ 10
+CAIRO_FILTER_BEST       equ 2
+CAIRO_LINE_JOIN_ROUND   equ 1
 
 section .rodata
 font_regular:
@@ -32,7 +35,6 @@ draw_ready:     resd 1
 
 section .text
 
-; ui_draw_init_(): once, before any text is laid out.
 proc ui_draw_init_
     frame
     cmp dword [draw_ready], 0
@@ -44,7 +46,6 @@ proc ui_draw_init_
     done
 endproc
 
-; Give fontconfig a font that is in memory: through a file that is too.
 proc ui_add_font_
     lvar .path, 64
     frame rbx, r12, r13
@@ -62,8 +63,6 @@ proc ui_add_font_
     done
 endproc
 
-; ui_source_(colour): what cairo draws with next. A disabled region's
-; fading comes in here.
 proc ui_source_
     frame
     mov eax, edi
@@ -90,8 +89,6 @@ proc ui_source_
     done
 endproc
 
-; ui_path_rect_(xmm0-3: x, y, w, h; xmm4: corner radius): give cairo the
-; outline of a rectangle, its corners rounded.
 proc ui_path_rect_
     lvar .x
     lvar .y
@@ -140,7 +137,6 @@ proc ui_path_rect_
     done
 endproc
 
-; ui_fill_rect(&rect, colour; xmm0: corner radius)
 proc ui_fill_rect
     lvar .r
     frame rbx
@@ -158,9 +154,6 @@ proc ui_fill_rect
     done
 endproc
 
-; ui_stroke_rect(&rect, colour, kind; xmm0: corner radius, xmm1: line width):
-; the rectangle's edge, the line inside it (UI_STROKE_INSIDE) or half in
-; and half out (UI_STROKE_MIDDLE).
 proc ui_stroke_rect
     lvar .r
     lvar .width
@@ -171,7 +164,7 @@ proc ui_stroke_rect
     movsd [rbp+.width], xmm1
     mov edi, esi
     call ui_source_
-    pxor xmm5, xmm5                 ; how far in from the edge the line's middle runs
+    pxor xmm5, xmm5
     cmp r12d, UI_STROKE_INSIDE
     jne .path
     movsd xmm5, [rbp+.width]
@@ -201,7 +194,6 @@ proc ui_stroke_rect
     done
 endproc
 
-; ui_fill_circle(colour; xmm0: centre x, xmm1: centre y, xmm2: radius)
 proc ui_fill_circle
     lvar .x
     lvar .y
@@ -217,8 +209,6 @@ proc ui_fill_circle
     done
 endproc
 
-; ui_stroke_circle(colour; xmm0: centre x, xmm1: centre y, xmm2: radius,
-; xmm3: line width)
 proc ui_stroke_circle
     lvar .x
     lvar .y
@@ -237,8 +227,6 @@ proc ui_stroke_circle
     done
 endproc
 
-; ui_line(points, count, colour; xmm0: line width): a line through the
-; points, each an x and a y.
 proc ui_line
     lvar .width
     frame rbx, r12
@@ -250,7 +238,7 @@ proc ui_line
     test r12, r12
     jz .end
     crcall cairo_set_line_width, [rbp+.width]
-    ccall cairo_set_line_join, [ui_s+UiState.cr], 1
+    ccall cairo_set_line_join, [ui_s+UiState.cr], CAIRO_LINE_JOIN_ROUND
     ccall cairo_new_path, [ui_s+UiState.cr]
     crcall cairo_move_to, [rbx], [rbx+8]
 .next:
@@ -265,8 +253,6 @@ proc ui_line
     done
 endproc
 
-; ui_fill_gradient(&rect, stops, count): fill the rectangle with colours
-; running from its left to its right.
 proc ui_fill_gradient
     lvar .x1
     lvar .pattern
@@ -318,10 +304,6 @@ proc ui_fill_gradient
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Images
-
-; ui_image_load(png bytes, length) -> an image, or 0 if the bytes are no PNG.
 proc ui_image_load
     lvar .source, 16
     frame rbx
@@ -338,7 +320,6 @@ proc ui_image_load
     mov rax, rbx
     done
 
-; cairo asks for the next `edx` bytes of the PNG.
 .read:
     mov ecx, edx
     cmp rcx, [rdi+8]
@@ -352,11 +333,10 @@ proc ui_image_load
     xor eax, eax
     ret
 .short:
-    mov eax, 10                     ; CAIRO_STATUS_READ_ERROR
+    mov eax, CAIRO_STATUS_READ_ERROR
     ret
 endproc
 
-; ui_image_size(image, &size): its width and height in pixels, as doubles.
 proc ui_image_size
     frame rbx, r12
     mov rbx, rdi
@@ -370,7 +350,6 @@ proc ui_image_size
     done
 endproc
 
-; ui_image(image, &rect): draw the image scaled to the rectangle.
 proc ui_image
     lvar .sx
     lvar .sy
@@ -394,16 +373,12 @@ proc ui_image
     pxor xmm1, xmm1
     ccall cairo_set_source_surface, [ui_s+UiState.cr], rbx
     ccall cairo_get_source, [ui_s+UiState.cr]
-    ccall cairo_pattern_set_filter, rax, 2  ; CAIRO_FILTER_BEST: smooth when drawn smaller
+    ccall cairo_pattern_set_filter, rax, CAIRO_FILTER_BEST
     crcall cairo_paint_with_alpha, [ui_s+UiState.opacity]
     ccall cairo_restore, [ui_s+UiState.cr]
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Text
-
-; pango's context for this frame, made for this frame's cairo context.
 proc ui_frame_text_begin_
     frame
     call ui_draw_init_
@@ -412,7 +387,6 @@ proc ui_frame_text_begin_
     done
 endproc
 
-; Let go of it, and of every text laid out this frame.
 proc ui_frame_text_end_
     frame rbx, r12
     mov rbx, [ui_s+UiState.layouts+Buf.ptr]
@@ -431,8 +405,6 @@ proc ui_frame_text_end_
     done
 endproc
 
-; ui_text(text, font + flags, colour; xmm0: font size, xmm1: width or 0,
-; xmm2: extra letter spacing) -> a Text: laid out, measured, not yet drawn.
 proc ui_text
     lvar .size
     lvar .width
@@ -470,7 +442,7 @@ proc ui_text
     movzx eax, r13b
     cmp eax, UI_FONT_BOLD
     jne .sized
-    ccall pango_font_description_set_weight, [rbp+.desc], 600
+    ccall pango_font_description_set_weight, [rbp+.desc], PANGO_WEIGHT_SEMIBOLD
 .sized:
     movsd xmm0, [rbp+.size]
     mulsd xmm0, [f_scale]
@@ -489,14 +461,14 @@ proc ui_text
     ccall pango_layout_set_width, r15, rsi
     test r13d, UI_TEXT_TRUNCATE
     jz .wrap
-    ccall pango_layout_set_ellipsize, r15, 3    ; at the end
+    ccall pango_layout_set_ellipsize, r15, PANGO_ELLIPSIZE_END
     jmp .align
 .wrap:
-    ccall pango_layout_set_wrap, r15, 2         ; at words, or inside one too long
+    ccall pango_layout_set_wrap, r15, PANGO_WRAP_WORD_CHAR
 .align:
     test r13d, UI_TEXT_CENTER
     jz .spacing_
-    ccall pango_layout_set_alignment, r15, 1
+    ccall pango_layout_set_alignment, r15, PANGO_ALIGN_CENTER
 .spacing_:
     movsd xmm0, [rbp+.spacing]
     ucomisd xmm0, [f_zero]
@@ -523,7 +495,6 @@ proc ui_text
     cvtsi2sd xmm1, dword [rbp+.h]
     divsd xmm1, [f_scale]
     movsd [rbx+Text.h], xmm1
-    ; Centred text is drawn at the left of its box, and starts further in.
     pxor xmm2, xmm2
     test r13d, UI_TEXT_CENTER
     jz .ox
@@ -549,8 +520,6 @@ proc ui_text
 .mono:  db "monospace", 0
 endproc
 
-; ui_text_draw(Text, colour or 0 for its own; xmm0: x, xmm1: y): draw a
-; laid-out text with its top left corner there, on whole pixels.
 proc ui_text_draw
     lvar .x
     lvar .y
@@ -570,7 +539,6 @@ proc ui_text_draw
     call ui_source_
     crcall cairo_move_to, [rbp+.x], [rbp+.y]
     ccall pango_cairo_show_layout, [ui_s+UiState.cr], [rbx+Text.layout]
-    ; Remember it for tests, if any of it shows.
     movsd xmm0, [rbp+.x]
     addsd xmm0, [rbx+Text.ox]
     movsd [rbp+.x], xmm0
@@ -600,8 +568,6 @@ proc ui_text_draw
     done
 endproc
 
-; ui_label(text, font + flags, colour; xmm0: x, xmm1: y, xmm2: font size,
-; xmm3: width or 0) -> the Text, laid out and drawn.
 proc ui_label
     lvar .x
     lvar .y

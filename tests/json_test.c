@@ -1,4 +1,3 @@
-// Exercises src/json.asm.
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -31,7 +30,7 @@ int main(void) {
     assert(json_type(json_at(a, 2)) == 2 && json_type(json_at(a, 3)) == 1 && json_type(json_at(a, 4)) == 0);
     assert(!strcmp(json_str(json_at(a, 5)), "x\n\xc3\xa9\xf0\x9f\x98\x80\"\\/"));
     assert(!json_at(a, 6) && !json_str(json_at(a, 0)));
-    assert(!strcmp(json_str(json_get(json_get(v, "b"), "c")), "e"));       // The last of two counts.
+    assert(!strcmp(json_str(json_get(json_get(v, "b"), "c")), "e"));
     assert(!strcmp(json_key(v, 1), "b") && json_at(v, 1) == json_get(v, "b"));
     assert(json_len(json_get(v, "empty")) == 0 && json_type(json_get(v, "empty")) == 6);
     assert(json_len(json_get(v, "none")) == 0 && json_type(json_get(v, "none")) == 5);
@@ -46,7 +45,6 @@ int main(void) {
                          "\"\\ud800\\u0041\""};
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
         if (parse(bad[i])) { printf("should not parse: %s\n", bad[i]); return 1; }
-    // Nesting has a limit, so that a hostile answer cannot overflow the stack.
     static char deep[100002];
     memset(deep, '[', 50000); memset(deep + 50000, ']', 50000);
     assert(!json_parse(deep, 100000, &arena));

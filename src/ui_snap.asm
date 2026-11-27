@@ -1,13 +1,9 @@
-; ui_snap.asm - frames without a window, for tests: a picture in memory to
-; draw on, a pointer and a keyboard that do what the test says, and a clock
-; that only moves when told to. The frame procedure, and all it calls, run
-; exactly as they do in the window.
-
 %define MODULE_UI
 %define UI_PART_SNAP
 %include "ui.inc"
 
-FRAME_NS equ 16000000               ; the time one frame takes
+FRAME_NS equ 16000000
+CAIRO_FORMAT_ARGB32 equ 0
 
 section .bss
     align 8
@@ -16,7 +12,6 @@ snap_cr:        resq 1
 
 section .text
 
-; ui_snapshot_begin(width, height) -> 0, or -1 if cairo made no picture.
 proc ui_snapshot_begin
     frame
     mov dword [ui_s+UiState.headless], 1
@@ -25,7 +20,6 @@ proc ui_snapshot_begin
     done
 endproc
 
-; ui_snapshot_resize(width, height) -> 0 or -1. A new picture of that size.
 proc ui_snapshot_resize
     frame rbx, r12
     mov ebx, edi
@@ -35,7 +29,7 @@ proc ui_snapshot_resize
     movsd [ui_s+UiState.pending+UiPending.w], xmm0
     cvtsi2sd xmm0, r12d
     movsd [ui_s+UiState.pending+UiPending.h], xmm0
-    ccall cairo_image_surface_create, 0, rbx, r12   ; CAIRO_FORMAT_ARGB32
+    ccall cairo_image_surface_create, CAIRO_FORMAT_ARGB32, rbx, r12
     mov [snap_surface], rax
     ccall cairo_surface_status, rax
     test eax, eax
@@ -50,7 +44,6 @@ proc ui_snapshot_resize
     done
 endproc
 
-; ui_snapshot_end(): let go of the picture.
 proc ui_snapshot_end
     frame
     mov rdi, [snap_cr]
@@ -68,13 +61,11 @@ proc ui_snapshot_end
     done
 endproc
 
-; ui_snapshot_frame(frame procedure): let 16 ms pass and run one frame.
 proc ui_snapshot_frame
     frame rbx
     mov rbx, rdi
     add qword [ui_s+UiState.fake_ns], FRAME_NS
     ccall ui_frame_, [snap_cr], rbx
-    ; There is no window to maximize, but the next frame is told it was.
     mov eax, [ui_s+UiState.req+UiRequests.maximize]
     test eax, eax
     jz .end
@@ -86,7 +77,6 @@ proc ui_snapshot_frame
     done
 endproc
 
-; ui_snapshot_frames(frame procedure, count)
 proc ui_snapshot_frames
     frame rbx, r12
     mov rbx, rdi
@@ -101,14 +91,12 @@ proc ui_snapshot_frames
     done
 endproc
 
-; ui_snapshot_advance(milliseconds): let that much time pass.
 public ui_snapshot_advance
 ui_snapshot_advance:
     imul rdi, rdi, 1000000
     add [ui_s+UiState.fake_ns], rdi
     ret
 
-; ui_snapshot_pointer(xmm0: x, xmm1: y)
 public ui_snapshot_pointer
 ui_snapshot_pointer:
     movsd [ui_s+UiState.pending+UiPending.mx], xmm0
@@ -116,13 +104,11 @@ ui_snapshot_pointer:
     mov dword [ui_s+UiState.pending+UiPending.has_pointer], 1
     ret
 
-; ui_snapshot_pointer_leave()
 public ui_snapshot_pointer_leave
 ui_snapshot_pointer_leave:
     mov dword [ui_s+UiState.pending+UiPending.has_pointer], 0
     ret
 
-; ui_snapshot_button(down)
 public ui_snapshot_button
 ui_snapshot_button:
     test edi, edi
@@ -135,7 +121,6 @@ ui_snapshot_button:
     mov dword [ui_s+UiState.pending+UiPending.released], 1
     ret
 
-; ui_snapshot_wheel(xmm0: x, xmm1: y)
 public ui_snapshot_wheel
 ui_snapshot_wheel:
     addsd xmm0, [ui_s+UiState.pending+UiPending.wheel_x]
@@ -144,7 +129,6 @@ ui_snapshot_wheel:
     movsd [ui_s+UiState.pending+UiPending.wheel_y], xmm1
     ret
 
-; ui_snapshot_text(text): type it.
 proc ui_snapshot_text
     frame
     mov rsi, rdi
@@ -152,7 +136,6 @@ proc ui_snapshot_text
     done
 endproc
 
-; ui_snapshot_key(key, modifiers)
 public ui_snapshot_key
 ui_snapshot_key:
     mov eax, [ui_s+UiState.pending+UiPending.nkeys]
@@ -166,7 +149,6 @@ ui_snapshot_key:
 .end:
     ret
 
-; ui_snapshot_drop(path): a file dropped on the window.
 proc ui_snapshot_drop
     frame rbx
     mov rbx, rdi
@@ -176,14 +158,12 @@ proc ui_snapshot_drop
     done
 endproc
 
-; ui_snapshot_window(focused, maximized)
 public ui_snapshot_window
 ui_snapshot_window:
     mov [ui_s+UiState.pending+UiPending.focused], edi
     mov [ui_s+UiState.pending+UiPending.maximized], esi
     ret
 
-; ui_snapshot_dialog(path or 0): answer the file dialog that is open.
 proc ui_snapshot_dialog
     frame rbx
     mov rbx, rdi
@@ -199,7 +179,6 @@ proc ui_snapshot_dialog
     done
 endproc
 
-; ui_snapshot_dialog_kind() -> the UI_DIALOG_* that waits for an answer.
 public ui_snapshot_dialog_kind
 ui_snapshot_dialog_kind:
     xor eax, eax
@@ -209,13 +188,11 @@ ui_snapshot_dialog_kind:
 .end:
     ret
 
-; ui_snapshot_requests() -> what the last frame asked of the window.
 public ui_snapshot_requests
 ui_snapshot_requests:
     lea rax, [ui_s+UiState.req]
     ret
 
-; ui_snapshot_png(path) -> 0 if the picture was written.
 proc ui_snapshot_png
     frame rbx
     mov rbx, rdi

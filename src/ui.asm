@@ -1,7 +1,3 @@
-; ui.asm - the heart of the window toolkit: the frame, what came in since
-; the last one, who the pointer belongs to, clipping, and colours. The
-; contract, and how it all fits together, is in ui.inc.
-
 %define MODULE_UI
 %define UI_PART_CORE
 %include "ui.inc"
@@ -36,15 +32,11 @@ ui_vis_active:
 f_billion:      dq 1000000000.0
 f_one:          dq 1.0
 f_half:         dq 0.5
-f_drag2:        dq 36.0             ; the square of how far a press may move and still be a click
-f_double:       dq 0.3              ; seconds within which a second click makes a double click
+f_drag2:        dq 36.0
+f_double:       dq 0.3
 
 section .text
 
-; ---------------------------------------------------------------------------
-; Ids, and what is kept under them
-
-; ui_id(name) -> id
 proc ui_id
     frame rbx
     mov rbx, rdi
@@ -57,7 +49,6 @@ proc ui_id
     done
 endproc
 
-; ui_id_mix(id, number) -> another id
 public ui_id_mix
 ui_id_mix:
     mov rax, 0x9e3779b97f4a7c15
@@ -74,7 +65,6 @@ ui_id_mix:
 .end:
     ret
 
-; ui_state(id, bytes) -> memory kept for the id, all 0 the first time.
 proc ui_state
     lvar .id
     frame rbx, r12
@@ -100,10 +90,6 @@ proc ui_state
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The frame
-
-; ui_time_() -> xmm0: seconds since the first frame.
 proc ui_time_
     frame
     cmp dword [ui_s+UiState.headless], 0
@@ -125,7 +111,6 @@ proc ui_time_
     done
 endproc
 
-; ui_frame_(cairo context, frame procedure): one frame, start to finish.
 proc ui_frame_
     frame rbx
     mov rbx, rsi
@@ -135,7 +120,6 @@ proc ui_frame_
     done
 endproc
 
-; The claim of the last frame that the pointer is on: the latest made.
 ui_hit_:
     mov rdx, [ui_s+UiState.prev+Buf.ptr]
     mov rcx, [ui_s+UiState.prev+Buf.len]
@@ -159,19 +143,14 @@ ui_hit_:
     xor eax, eax
     ret
 
-; Take in what happened since the last frame, and work out what the
-; pointer is on and what it did there.
 proc ui_begin_
     lvar .time
     frame rbx, r12, r13
     mov [ui_s+UiState.cr], rdi
     mov dword [ui_s+UiState.in_frame], 1
 
-    ; What the frame before made is let go of only now, so that a test can
-    ; still read the texts it drew.
     ccall arena_free, &ui_s+UiState.arena
     mov qword [ui_s+UiState.items+Buf.len], 0
-    ; Its claims are what the pointer is tested against.
     lea rsi, [ui_s+UiState.cur]
     lea rdi, [ui_s+UiState.prev]
     movdqu xmm0, [rsi]
@@ -191,7 +170,6 @@ proc ui_begin_
     movsd [ui_in+UiInput.dt], xmm1
     movsd [ui_in+UiInput.time], xmm0
 
-    ; The window and the pointer.
     lea rbx, [ui_s+UiState.pending]
     mov rax, [rbx+UiPending.w]
     mov [ui_in+UiInput.w], rax
@@ -238,7 +216,6 @@ proc ui_begin_
     mov [ui_in+UiInput.maximized], ecx
     mov ecx, [rbx+UiPending.fullscreen]
     mov [ui_in+UiInput.fullscreen], ecx
-    ; The keyboard.
     mov ecx, [rbx+UiPending.nkeys]
     mov [ui_in+UiInput.nkeys], ecx
     mov [rbx+UiPending.nkeys], eax
@@ -253,13 +230,11 @@ proc ui_begin_
     mov [ui_in+UiInput.text+16], rcx
     ccall buf_clear, &rbx+UiPending.text
     ccall buf_cstr, &ui_in+UiInput.text
-    ; A file dropped on the window.
     ccall free, [ui_in+UiInput.dropped]
     mov rax, [rbx+UiPending.dropped]
     mov [ui_in+UiInput.dropped], rax
     mov qword [rbx+UiPending.dropped], 0
 
-    ; What the pointer is on.
     xor r12d, r12d
     xor r13d, r13d
     cmp dword [ui_in+UiInput.has_pointer], 0
@@ -278,7 +253,6 @@ proc ui_begin_
 .still:
     mov [ui_s+UiState.hot_flags], r13d
 
-    ; The button went down: on what?
     cmp dword [ui_in+UiInput.pressed], 0
     je .held
     xor eax, eax
@@ -294,12 +268,10 @@ proc ui_begin_
     mov [ui_s+UiState.press_x], rax
     mov rax, [ui_in+UiInput.my]
     mov [ui_s+UiState.press_y], rax
-    ; A press anywhere but on the text field takes the keyboard from it.
     cmp r12, [ui_s+UiState.focus_id]
     je .held
     mov qword [ui_s+UiState.focus_id], 0
 .held:
-    ; Held and moved far enough to be a drag?
     mov dword [ui_s+UiState.drag_started], 0
     cmp qword [ui_s+UiState.active_id], 0
     je .release
@@ -319,7 +291,6 @@ proc ui_begin_
     mov dword [ui_s+UiState.dragged], 1
     mov dword [ui_s+UiState.drag_started], 1
 .release:
-    ; The button came up: a click, if it is where it went down.
     mov qword [ui_s+UiState.click_id], 0
     mov dword [ui_s+UiState.double], 0
     cmp dword [ui_in+UiInput.released], 0
@@ -339,15 +310,13 @@ proc ui_begin_
     comisd xmm0, [f_double]
     jae .single
     mov dword [ui_s+UiState.double], 1
-    xor eax, eax                    ; a third click starts over
+    xor eax, eax
 .single:
     mov [ui_s+UiState.last_click_id], rax
     mov rax, [rbp+.time]
     mov [ui_s+UiState.last_click_time], rax
 
 .wheel:
-    ; The wheel goes to the scroll area on top under the pointer that has
-    ; somewhere to go that way.
     mov qword [ui_s+UiState.wheel_id], 0
     cmp dword [ui_in+UiInput.has_pointer], 0
     je .wheel_done
@@ -396,7 +365,6 @@ proc ui_begin_
     mov [ui_s+UiState.wheel_id], rax
 .wheel_done:
 
-    ; A clean slate to draw on.
     xor eax, eax
     mov [ui_s+UiState.clip+UiEnt.x0], rax
     mov [ui_s+UiState.clip+UiEnt.y0], rax
@@ -418,13 +386,9 @@ proc ui_begin_
     done
 endproc
 
-; Finish the frame: the tooltip over everything, and let go of the press
-; once the button is up.
 proc ui_end_
     frame
     call ui_tooltip_draw_
-    ; A frame that took a press, a key or the wheel is followed by another,
-    ; as in egui: what it changed may change what is under the pointer.
     mov eax, [ui_in+UiInput.pressed]
     or eax, [ui_in+UiInput.released]
     or eax, [ui_in+UiInput.nkeys]
@@ -449,11 +413,6 @@ proc ui_end_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Claims
-
-; ui_claim_(id, &rect, flags) -> rax: the claim on the part of the rectangle
-; inside the clip, or 0 if none of it is.
 proc ui_claim_
     lvar .x0
     lvar .y0
@@ -501,7 +460,6 @@ proc ui_claim_
     done
 endproc
 
-; ui_interact(id, &rect, sense) -> eax: UI_* bits.
 proc ui_interact
     frame rbx, r12, r13
     mov rbx, rdi
@@ -514,7 +472,6 @@ proc ui_interact
     jne .pressed
     cmp dword [ui_in+UiInput.has_pointer], 0
     je .pressed
-    ; It was under the pointer last frame; is it now?
     movsd xmm0, [ui_in+UiInput.mx]
     comisd xmm0, [rax+UiEnt.x0]
     jb .pressed
@@ -527,7 +484,6 @@ proc ui_interact
     jae .pressed
     cmp dword [ui_s+UiState.disabled], 0
     jne .hover_disabled
-    ; While something else is held, nothing else is hovered.
     mov rcx, [ui_s+UiState.active_id]
     test rcx, rcx
     jz .hovered
@@ -579,8 +535,6 @@ proc ui_interact
     done
 endproc
 
-; ui_block(id, &rect): a claim that keeps the pointer and the wheel from
-; whatever is under it.
 proc ui_block
     frame
     mov edx, UI_ENT_BLOCK
@@ -588,7 +542,6 @@ proc ui_block
     done
 endproc
 
-; ui_visuals(UI_* bits) -> the WidgetVisuals for that state.
 public ui_visuals
 ui_visuals:
     lea rax, [ui_vis_active]
@@ -601,7 +554,6 @@ ui_visuals:
 .end:
     ret
 
-; ui_pointer_in(&rect) -> 1 if the pointer is in the rectangle and the clip.
 public ui_pointer_in
 ui_pointer_in:
     xor eax, eax
@@ -633,8 +585,6 @@ ui_pointer_in:
 .end:
     ret
 
-; ui_key_pressed(key, modifiers) -> 1 if it was pressed this frame, with
-; just those modifiers. Takes it, so that no one else acts on it.
 public ui_key_pressed
 ui_key_pressed:
     xor ecx, ecx
@@ -656,11 +606,6 @@ ui_key_pressed:
     xor eax, eax
     ret
 
-; ---------------------------------------------------------------------------
-; Clipping and disabling
-
-; ui_clip_push(&rect): from here, draw and claim only inside the rectangle,
-; and inside the clip there was.
 proc ui_clip_push
     lvar .x
     lvar .y
@@ -683,7 +628,7 @@ proc ui_clip_push
     maxsd xmm1, [ui_s+UiState.clip+UiEnt.y0]
     minsd xmm2, [ui_s+UiState.clip+UiEnt.x1]
     minsd xmm3, [ui_s+UiState.clip+UiEnt.y1]
-    maxsd xmm2, xmm0                ; nothing left: an empty rectangle
+    maxsd xmm2, xmm0
     maxsd xmm3, xmm1
     movsd [ui_s+UiState.clip+UiEnt.x0], xmm0
     movsd [ui_s+UiState.clip+UiEnt.y0], xmm1
@@ -701,7 +646,6 @@ proc ui_clip_push
     done
 endproc
 
-; ui_clip_pop(): back to the clip before the last ui_clip_push.
 proc ui_clip_pop
     frame
     mov rax, [ui_s+UiState.clips+Buf.len]
@@ -719,7 +663,6 @@ proc ui_clip_pop
     done
 endproc
 
-; ui_clip_get(&rect): the clip rectangle now.
 public ui_clip_get
 ui_clip_get:
     movsd xmm0, [ui_s+UiState.clip+UiEnt.x0]
@@ -734,7 +677,6 @@ ui_clip_get:
     movsd [rdi+Rect.h], xmm3
     ret
 
-; ui_visible(&rect) -> 1 if any of the rectangle is inside the clip.
 public ui_visible
 ui_visible:
     xor eax, eax
@@ -754,9 +696,6 @@ ui_visible:
 .end:
     ret
 
-; ui_enable_push(enabled): from here, what is drawn is faded and takes no
-; presses unless `enabled`. A disabled region stays so whatever is pushed
-; inside it.
 proc ui_enable_push
     frame rbx
     mov ebx, edi
@@ -777,7 +716,6 @@ proc ui_enable_push
     done
 endproc
 
-; ui_enable_pop()
 public ui_enable_pop
 ui_enable_pop:
     mov rax, [ui_s+UiState.enables+Buf.len]
@@ -793,7 +731,6 @@ ui_enable_pop:
 .end:
     ret
 
-; ui_enabled() -> 1 unless in a disabled region.
 public ui_enabled
 ui_enabled:
     xor eax, eax
@@ -801,10 +738,6 @@ ui_enabled:
     sete al
     ret
 
-; ---------------------------------------------------------------------------
-; Memory for a frame
-
-; ui_fmt(format, ...) -> formatted text that lasts until the next frame.
 proc ui_fmt
     va_enter 1
     lvar .buf, Buf_size
@@ -823,7 +756,6 @@ proc ui_fmt
     done
 endproc
 
-; ui_alloc(bytes) -> memory that lasts until the next frame.
 proc ui_alloc
     frame
     mov rsi, rdi
@@ -831,7 +763,6 @@ proc ui_alloc
     done
 endproc
 
-; ui_strdup(text) -> a copy that lasts until the next frame.
 proc ui_strdup
     frame rbx
     mov rbx, rdi
@@ -840,16 +771,11 @@ proc ui_strdup
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Colours
-
-; ui_set_accent(colour)
 public ui_set_accent
 ui_set_accent:
     mov [ui_s+UiState.accent], edi
     ret
 
-; ui_accent() -> the accent colour.
 public ui_accent
 ui_accent:
     mov eax, [ui_s+UiState.accent]
@@ -859,8 +785,6 @@ ui_accent:
 .end:
     ret
 
-; ui_color_lerp(a, b; xmm0: t) -> the colour t of the way from a to b, each
-; channel on its own, as egui's lerp_to_gamma.
 public ui_color_lerp
 ui_color_lerp:
     xor eax, eax
@@ -890,8 +814,6 @@ ui_color_lerp:
     jns .channel
     ret
 
-; ui_color_fade(colour; xmm0: factor) -> the colour that much as strong: its
-; alpha scaled, which is what egui's gamma_multiply comes to.
 public ui_color_fade
 ui_color_fade:
     mov eax, edi
@@ -909,8 +831,6 @@ ui_color_fade:
     or eax, ecx
     ret
 
-; ui_gradient_at(stops, count; xmm0: across) -> the colour of a gradient of
-; at least two stops, `across` it from 0 at its left to 1 at its right.
 public ui_gradient_at
 ui_gradient_at:
     xor ecx, ecx
@@ -943,10 +863,6 @@ ui_gradient_at:
     mov edi, [rdx-GradientStop_size+GradientStop.color]
     mov esi, [rdx+GradientStop.color]
     jmp ui_color_lerp
-
-; ---------------------------------------------------------------------------
-; What the frame asks of the window. The window does it once the frame is
-; drawn (ui_gtk.asm); without a window, tests read it back.
 
 public ui_request_repaint
 ui_request_repaint:
@@ -1011,10 +927,6 @@ proc ui_open_url
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The texts of the last frame, for tests
-
-; ui_text_count() -> how many texts the last frame drew.
 public ui_text_count
 ui_text_count:
     mov rax, [ui_s+UiState.items+Buf.len]
@@ -1023,7 +935,6 @@ ui_text_count:
     div rcx
     ret
 
-; ui_text_item(index) -> its TextItem, or 0.
 public ui_text_item
 ui_text_item:
     imul rdi, rdi, TextItem_size
@@ -1035,8 +946,6 @@ ui_text_item:
 .end:
     ret
 
-; ui_text_find(text, &rect or 0) -> 1 if the last frame drew exactly that
-; text; the rectangle of the first such is filled in.
 proc ui_text_find
     frame rbx, r12, r13, r14
     mov r12, rdi

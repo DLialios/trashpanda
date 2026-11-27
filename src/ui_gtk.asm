@@ -1,10 +1,3 @@
-; ui_gtk.asm - the window itself, through GTK 3: one undecorated window
-; with one drawing area. GTK brings the events, which are noted for the
-; next frame; drawing the area runs the frame; and what the frame asked of
-; the window is done once it is drawn. File dialogs and the clipboard are
-; here too, with stand-ins for when there is no window (ui_snap.asm).
-; Nothing here is particular to X11 or Wayland.
-
 %define MODULE_UI
 %define UI_PART_GTK
 %include "ui.inc"
@@ -38,8 +31,6 @@ WINDOW_H    equ 700
 WINDOW_MIN_W equ 640
 WINDOW_MIN_H equ 420
 
-; The events the drawing area wants: the pointer moving, pressing, leaving
-; and scrolling, keys, and the keyboard coming and going.
 AREA_EVENTS equ (1 << 2) | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 21) | (1 << 23)
 
 GDK_BUTTON_PRESS    equ 4
@@ -49,7 +40,7 @@ GDK_SHIFT           equ 1 << 0
 GDK_CONTROL         equ 1 << 2
 GDK_ALT             equ 1 << 3
 RESPONSE_ACCEPT     equ -3
-CLIPBOARD_ATOM      equ 69          ; GDK_SELECTION_CLIPBOARD
+CLIPBOARD_ATOM      equ 69
 
 section .rodata
 icon_png:
@@ -57,13 +48,12 @@ icon_png:
 icon_png_end:
 
     align 8
-f_wheel:    dq 50.0                 ; points to scroll for one notch of a wheel
+f_wheel:    dq 50.0
 
-; GDK's keys, and the toolkit's for each.
 keymap:
     dd 0xff08, UI_KEY_BACKSPACE
     dd 0xffff, UI_KEY_DELETE
-    dd 0xff9f, UI_KEY_DELETE        ; on the number pad
+    dd 0xff9f, UI_KEY_DELETE
     dd 0xff51, UI_KEY_LEFT
     dd 0xff53, UI_KEY_RIGHT
     dd 0xff50, UI_KEY_HOME
@@ -72,17 +62,15 @@ keymap:
     dd 0xff8d, UI_KEY_ENTER
     dd 0xff1b, UI_KEY_ESCAPE
     dd 0xff09, UI_KEY_TAB
-    dd 0xfe20, UI_KEY_TAB           ; with Shift
+    dd 0xfe20, UI_KEY_TAB
     dd 0xff52, UI_KEY_UP
     dd 0xff54, UI_KEY_DOWN
     dd 0xff55, UI_KEY_PAGE_UP
     dd 0xff56, UI_KEY_PAGE_DOWN
     dd 0, 0
 
-; GdkWindowEdge for each UI_EDGE_*.
 edges:      db 1, 6, 3, 4, 0, 2, 5, 7
 
-; The CSS name of each UI_CURSOR_*, each 12 bytes.
 cursors:
     db "default", 0, 0, 0, 0, 0
     db "pointer", 0, 0, 0, 0, 0
@@ -102,21 +90,18 @@ window:         resq 1
 area:           resq 1
 im:             resq 1
 dialog_native:  resq 1
-root_x:         resq 1              ; where the pointer last was on the screen, doubles
+root_x:         resq 1
 root_y:         resq 1
-event_time:     resd 1              ; and when the button last went down
-timer:          resd 1              ; the timeout that will repaint, 0 if none
-cursor_now:     resd 1              ; the UI_CURSOR_* the window shows
+event_time:     resd 1
+timer:          resd 1
+cursor_now:     resd 1
 
 section .text
 
-; connect object, "signal", handler
 %macro connect 3
     ccall g_signal_connect_data, %1, %2, &%3, 0, 0, 0
 %endmacro
 
-; ui_run(frame procedure) -> Err if there is no screen to open a window on,
-; otherwise 0 once the window has closed.
 proc ui_run
     frame rbx
     mov [ui_s+UiState.frame_fn], rdi
@@ -138,9 +123,7 @@ proc ui_run
     mov [window], rax
     ccall gtk_window_set_title, [window], "Trash Panda"
     ccall gtk_window_set_default_size, [window], WINDOW_W, WINDOW_H
-    ; No frame from the system: the program draws its own title bar.
     ccall gtk_window_set_decorated, [window], 0
-    ; The icon.
     call gdk_pixbuf_loader_new wrt ..plt
     mov rbx, rax
     ccall gdk_pixbuf_loader_write, rbx, &icon_png, icon_png_end - icon_png, 0
@@ -190,7 +173,6 @@ proc ui_run
     done
 endproc
 
-; Draw the window again soon.
 proc ui_queue_draw_
     frame
     mov rdi, [area]
@@ -201,20 +183,15 @@ proc ui_queue_draw_
     done
 endproc
 
-; ui_wake(): repaint soon. Any thread may call it.
 proc ui_wake
     frame
     cmp dword [ui_s+UiState.headless], 0
     jne .end
-    ccall g_idle_add, &ui_on_timer.idle, 0
+    ccall g_idle_add, &ui_on_idle_, 0
 .end:
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; What GTK tells the window
-
-; The area is to be drawn: this is where a frame runs.
 proc ui_on_draw
     frame rbx, r12
     mov rbx, rsi
@@ -254,7 +231,6 @@ proc ui_on_realize
     done
 endproc
 
-; Note where the pointer is, in the window and on the screen.
 proc ui_note_pointer_
     lvar .x
     lvar .y
@@ -336,7 +312,6 @@ proc ui_on_release
     done
 endproc
 
-; The wheel, or two fingers on a touchpad.
 proc ui_on_scroll
     lvar .dx
     lvar .dy
@@ -347,7 +322,6 @@ proc ui_on_scroll
     ccall gdk_event_get_scroll_deltas, rbx, &rbp+.dx, &rbp+.dy
     test eax, eax
     jnz .add
-    ; A wheel with notches says only which way.
     pxor xmm0, xmm0
     movsd [rbp+.dx], xmm0
     movsd [rbp+.dy], xmm0
@@ -391,8 +365,6 @@ proc ui_on_scroll
     done
 endproc
 
-; A key went down. What it types comes through the input method, as
-; ui_on_commit; the keys that do something else are noted here.
 proc ui_on_key
     lvar .key
     lvar .state
@@ -433,7 +405,6 @@ proc ui_on_key
     mov r13d, [rcx+4]
     jmp .note
 .letter:
-    ; A letter or digit counts as a key only with Ctrl or Alt.
     test r12d, UI_MOD_CTRL | UI_MOD_ALT
     jz .not_ours
     lea ecx, [rax-'0']
@@ -469,7 +440,6 @@ proc ui_on_key_release
     done
 endproc
 
-; The input method has made text of the keys.
 proc ui_on_commit
     frame
     ccall buf_puts, &ui_s+UiState.pending+UiPending.text, rsi
@@ -514,23 +484,21 @@ proc ui_on_destroy
     done
 endproc
 
-; The time a frame asked to be repainted after has come. (.idle is the
-; same for ui_wake, which has no timer to forget.)
 proc ui_on_timer
     frame
     mov dword [timer], 0
     call ui_queue_draw_
     xor eax, eax
     done
-.idle:
-    sub rsp, 8
-    call ui_queue_draw_
-    add rsp, 8
-    xor eax, eax
-    ret
 endproc
 
-; Files were dropped on the window: note the first that is on this machine.
+proc ui_on_idle_
+    frame
+    call ui_queue_draw_
+    xor eax, eax
+    done
+endproc
+
 proc ui_on_drop
     frame rbx, r12
     ccall gtk_selection_data_get_uris, r8
@@ -555,16 +523,11 @@ proc ui_on_drop
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; What the frame asked of the window
-
-; ui_gtk_requests_(): do it, now that the frame is drawn.
 proc ui_gtk_requests_
     lvar .x
     lvar .y
     frame rbx, r12
     lea rbx, [ui_s+UiState.req]
-    ; The pointer's shape.
     mov eax, [rbx+UiRequests.cursor]
     cmp eax, [cursor_now]
     je .url
@@ -656,12 +619,6 @@ proc ui_gtk_requests_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; File dialogs
-
-; ui_dialog_open(kind, text or 0) -> 1 if a dialog opened, 0 if one is open
-; or its answer has not been taken yet. It does not hold the frames up:
-; ui_dialog_poll says when there is an answer.
 proc ui_dialog_open
     frame rbx, r12, r13
     mov ebx, edi
@@ -723,7 +680,6 @@ proc ui_dialog_open
 .t_save:   db "Save the log", 0
 endproc
 
-; The user answered the dialog, or closed it.
 proc ui_on_response
     frame rbx, r12
     mov rbx, rdi
@@ -747,8 +703,6 @@ proc ui_on_response
     done
 endproc
 
-; ui_dialog_poll(path Buf) -> UI_DIALOG_*. An answer is given once: the
-; path chosen is appended to the Buf.
 proc ui_dialog_poll
     frame rbx
     mov rbx, rdi
@@ -765,10 +719,6 @@ proc ui_dialog_poll
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The clipboard
-
-; ui_clipboard_set(text)
 proc ui_clipboard_set
     frame rbx
     mov rbx, rdi
@@ -784,7 +734,6 @@ proc ui_clipboard_set
     done
 endproc
 
-; ui_clipboard_get() -> the text on the clipboard, to free(), or 0.
 proc ui_clipboard_get
     frame rbx, r12
     cmp dword [ui_s+UiState.headless], 0

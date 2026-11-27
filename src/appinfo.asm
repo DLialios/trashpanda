@@ -1,48 +1,32 @@
-; appinfo.asm - Steam's record of an app: its name, and the tags on each
-; depot that say who the depot is for. The package does not hold the
-; record, and Steam serves it only over its own client protocol, so it
-; comes from a third-party mirror that serves it as JSON to anyone.
-;
-; Layouts and the rules of ownership are in model.inc.
-
 %define MODULE_APPINFO
 %include "defs.inc"
 %include "model.inc"
 
 cextern strndup, pthread_detach
 
-; Largest answer accepted. Train Simulator's record, with 1,320 DLC, is 280 KiB.
 APPINFO_LIMIT equ 16 << 20
 
-; The mirror at a base URL.
 struc Mirror
-    .base:      resq 1              ; malloc'd, without a slash at the end
+    .base:      resq 1
     .http:      resq 1
 endstruc
 
-; Looking up an app and its DLC's names on a thread of its own. The window
-; and the thread each hold it; the last to let go frees it.
 struc Lookup
     .refs:      resq 1
-    .stop:      resq 1              ; set when the window lets go
-    .done:      resq 1              ; set once the window has taken everything
-    .finished:  resq 1              ; set when the thread ends
+    .stop:      resq 1
+    .done:      resq 1
+    .finished:  resq 1
     .mutex:     resb MUTEX_SIZE
-    .queue:     resb Buf_size       ; the Founds, in the order they were found
-    .taken:     resq 1              ; how many of them the window has taken
+    .queue:     resb Buf_size
+    .taken:     resq 1
     .mirror:    resq 1
     .app:       resq 1
-    .depots:    resq 1              ; malloc'd u32 array
+    .depots:    resq 1
     .ndepots:   resq 1
 endstruc
 
 section .text
 
-; ---------------------------------------------------------------------------
-; Reading the mirror's answer
-
-; trim_(text, length) -> rax: the text without the white space at either
-; end; rdx: its length.
 trim_:
     mov rax, rdi
     mov rdx, rsi
@@ -72,9 +56,6 @@ trim_:
 .end:
     ret
 
-; json_text_(value) -> rax: the text of a JSON string without the space
-; round it, or 0 if the value is not a string or nothing is left; rdx: its
-; length. Every value in a record is a string, and any may be missing.
 proc json_text_
     frame
     call json_str
@@ -92,7 +73,6 @@ proc json_text_
     done
 endproc
 
-; json_number_(value, &number) -> 1 if the value is text that is a number.
 proc json_number_
     frame rbx
     mov rbx, rsi
@@ -104,8 +84,6 @@ proc json_number_
     done
 endproc
 
-; known_(kind) -> 1 if it is one of the tags under a depot's `config` that
-; this program knows.
 proc known_
     frame rbx, r12
     mov rbx, rdi
@@ -131,8 +109,6 @@ proc known_
 .known: db "oslist", 0, "osarch", 0, "language", 0, "lowviolence", 0, "optionaldlc", 0, 0
 endproc
 
-; oslist_(&tags, text, length): add the systems of an `oslist`, such as
-; "windows,linux", to the tags. Names it does not know are passed over.
 proc oslist_
     frame rbx, r12, r13, r14
     mov rbx, rdi
@@ -167,9 +143,6 @@ proc oslist_
     done
 endproc
 
-; appinfo_parse(json, length, app, &record) -> Err. Read the mirror's
-; answer for `app` into a new Record. Every value in it is a string, and
-; any of them may be missing; a record with nothing in it is no record.
 proc appinfo_parse
     lvar .arena, Arena_size
     lvar .out
@@ -209,7 +182,7 @@ proc appinfo_parse
     vcall snprintf, &rbp+.key, 24, "%lu", [rbp+.app]
     ccall json_get, rbx, "data"
     ccall json_get, rax, &rbp+.key
-    mov r12, rax                    ; the app's record
+    mov r12, rax
     ccall json_type, r12
     cmp eax, JSON_OBJECT
     jne .no_record
@@ -219,7 +192,7 @@ proc appinfo_parse
     ccall calloc, 1, Record_size
     test rax, rax
     jz oom
-    mov r13, rax                    ; the Record
+    mov r13, rax
 
     ; `depots` also holds `branches` and other keys that are not depots.
     ccall json_get, r12, "depots"
@@ -231,7 +204,7 @@ proc appinfo_parse
     jae .name
     ccall json_key, r14, r15
     test rax, rax
-    jz .name                        ; `depots` is no object
+    jz .name
     mov rdi, rax
 .digit:
     movzx ecx, byte [rdi]
@@ -307,7 +280,6 @@ proc appinfo_parse
     jne .other
     mov dword [rbp+.tags+Tags.low_violence], 1
 .other:
-    ; The tags of kinds this program does not know, as Steam wrote them.
     mov qword [rbp+.member], 0
 .other_next:
     ccall json_key, [rbp+.config], [rbp+.member]
@@ -358,7 +330,6 @@ proc appinfo_parse
     done
 endproc
 
-; record_free(record): null is fine.
 proc record_free
     frame rbx
     mov rbx, rdi
@@ -372,7 +343,6 @@ proc record_free
     done
 endproc
 
-; record_clone(record) -> a new Record saying the same.
 proc record_clone
     frame rbx, r12
     mov rbx, rdi
@@ -395,8 +365,6 @@ proc record_clone
     done
 endproc
 
-; record_dlc(record, depot ids, count, ids): append to the Buf `ids` the
-; DLC that the depots belong to, 4 bytes each, in ID order, each once.
 proc record_dlc
     lvar .start
     frame rbx, r12, r13, r14, r15
@@ -419,7 +387,6 @@ proc record_dlc
     cmp dword [rax+Tags.has_dlc], 0
     je .next
     mov r15d, [rax+Tags.dlc]
-    ; Where it belongs among those found so far.
     mov rdi, [r14+Buf.ptr]
     add rdi, [rbp+.start]
     mov rcx, [r14+Buf.len]
@@ -458,8 +425,6 @@ proc record_dlc
     done
 endproc
 
-; pack_record_(package, app) -> the record of the app that the package
-; carries, as the mirror's answer, or 0.
 pack_record_:
     mov rax, [rdi+Package.records]
     mov rcx, [rdi+Package.nrecords]
@@ -479,8 +444,6 @@ pack_record_:
     xor eax, eax
     ret
 
-; option_text_(buf, text): append a name that may be missing, as Rust's
-; {:?} writes one: Some("name") or None.
 proc option_text_
     frame
     test rsi, rsi
@@ -493,9 +456,6 @@ proc option_text_
     done
 endproc
 
-; appinfo_bundled(package, &record, &names) -> 1 with the app's record and
-; its DLC's names from the package itself, if it carries them: such a
-; package needs no mirror.
 proc appinfo_bundled
     lvar .record
     lvar .other
@@ -539,21 +499,19 @@ proc appinfo_bundled
     mov rcx, [rbp+.names]
     mov [rcx+Names.items], rax
     mov [rcx+Names.count], rax
-    ; The DLC of the package's depots.
     xor r14d, r14d
 .depot:
     cmp r14, [rbx+Package.ndepots]
     jae .depots_done
     mov rax, [rbx+Package.depots]
     mov rax, [rax+r14*8]
-    ccall buf_put, &rbp+.ids, rax, 4        ; Depot.id is its first 4 bytes
+    ccall buf_put, &rbp+.ids, &rax+Depot.id, 4
     inc r14
     jmp .depot
 .depots_done:
     mov rdx, [rbp+.ids+Buf.len]
     shr rdx, 2
     ccall record_dlc, [rbp+.record], [rbp+.ids+Buf.ptr], rdx, &rbp+.dlc
-    ; The names of those the package has a record of.
     xor r14d, r14d
 .name:
     mov rax, [rbp+.dlc+Buf.len]
@@ -600,10 +558,6 @@ proc appinfo_bundled
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The mirror
-
-; mirror_new(base) -> the mirror at that URL.
 proc mirror_new
     frame rbx, r12
     mov r12, rdi
@@ -626,15 +580,12 @@ proc mirror_new
     mov byte [r12+rax], 0
     jmp .slash
 .http:
-    ; As the download's own requests: give up on a server that takes 10
-    ; seconds to connect or sends nothing for 10, and after 2 minutes in all.
     ccall http_new, 10000, 10, 120
     mov [rbx+Mirror.http], rax
     mov rax, rbx
     done
 endproc
 
-; mirror_free(mirror): null is fine.
 proc mirror_free
     frame rbx
     mov rbx, rdi
@@ -647,8 +598,6 @@ proc mirror_free
     done
 endproc
 
-; elapsed_text_(buf, since): append the time since now_ns() gave `since`, to
-; one decimal place in the unit that suits it, as Rust's {:.1?} does.
 proc elapsed_text_
     frame rbx, r12
     mov rbx, rdi
@@ -683,8 +632,6 @@ proc elapsed_text_
 .s:  db "%.1fs", 0
 endproc
 
-; mirror_record(mirror, app, &record) -> Err. Ask the mirror for the app's
-; record.
 proc mirror_record
     lvar .url, Buf_size
     lvar .body, Buf_size
@@ -739,12 +686,6 @@ proc mirror_record
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Lookup
-
-; lookup_start(base, app, depot ids, count) -> a Lookup. Look up `app` on
-; the mirror at `base`, then the names of the DLC that the depots belong
-; to, one at a time.
 proc lookup_start
     lvar .thread
     frame rbx, r12, r13, r14, r15
@@ -775,15 +716,12 @@ proc lookup_start
     mov rax, rbx
     done
 .no_thread:
-    ; Nothing will be found: the lookup has ended before it began.
     mov qword [rbx+Lookup.refs], 1
     mov qword [rbx+Lookup.finished], 1
     mov rax, rbx
     done
 endproc
 
-; lookup_push_(lookup, &found) -> 1 if the Found was handed to the window;
-; 0 if the window has let go, and then what was found is freed.
 proc lookup_push_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -808,7 +746,6 @@ proc lookup_push_
     done
 endproc
 
-; The thread: the app's record, then its DLC's names.
 proc lookup_run_
     lvar .record
     lvar .dlc, Buf_size
@@ -887,8 +824,6 @@ proc lookup_run_
     done
 endproc
 
-; lookup_release_(lookup): one holder fewer; the last frees it, with
-; whatever was found and never taken.
 proc lookup_release_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -920,8 +855,6 @@ proc lookup_release_
     done
 endproc
 
-; lookup_found(lookup, &found) -> 1 with the next thing found since the
-; last call, which is then the caller's; 0 when there is nothing more yet.
 proc lookup_found
     frame rbx, r12, r13
     mov rbx, rdi
@@ -942,7 +875,6 @@ proc lookup_found
     mov r13d, 1
     jmp .unlock
 .empty:
-    ; Nothing more will come once the thread has ended.
     mov rax, [rbx+Lookup.finished]
     or [rbx+Lookup.done], rax
 .unlock:
@@ -952,15 +884,11 @@ proc lookup_found
     done
 endproc
 
-; lookup_is_done(lookup) -> whether the lookup has ended and everything it
-; found has been taken.
 public lookup_is_done
 lookup_is_done:
     mov rax, [rdi+Lookup.done]
     ret
 
-; lookup_drop(lookup): let go of it, which stops the thread after the
-; request in flight; nothing that request finds can reach anyone.
 proc lookup_drop
     frame rbx
     mov rbx, rdi

@@ -1,12 +1,3 @@
-// Exercises src/zip.asm and src/depot.asm: the package zip, the .lua file,
-// manifests and chunks. Packages, manifests and chunks are built here the
-// way the Rust program's tests build them, and read back by the assembly.
-//
-//   depot_test PACKAGE.zip [net]
-//
-// PACKAGE.zip is the real package the repository has for testing. With
-// `net`, one chunk of the VC redistributable's depot is also fetched from
-// Steam's CDN and decoded.
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -34,12 +25,10 @@ typedef struct Package {
     uint64_t refs; struct Package *parent; Arena arena; uint32_t has_app, app; char *app_name, *build;
     Depot **depots; uint64_t ndepots; PackRecord *records; uint64_t nrecords; char **warnings; uint64_t nwarnings;
 } Package;
-// As src/depot.asm has them.
 typedef struct { Buf added, keys, names; char *build; } Lua;
 typedef struct { uint64_t id; char *name; } LuaAdded;
 typedef struct { uint64_t id; uint8_t key[32]; } LuaKey;
 typedef struct { uint64_t id; char *name; } LuaName;
-// As src/zip.asm has them.
 typedef struct { const uint8_t *data; size_t len, base, cdir, cdend, count, pos, left; } Zip;
 typedef struct { const char *name; size_t namelen, method, crc, csize, usize; const uint8_t *data; } ZipEntry;
 typedef struct JVal JVal;
@@ -80,15 +69,11 @@ const char *json_str(JVal *);
 size_t json_len(JVal *);
 JVal *json_at(JVal *, size_t);
 
-// zip_next returns the Err in rax and whether there was an entry in rdx.
 typedef struct { Err *err; uint64_t more; } Next;
 Next zip_next(Zip *, ZipEntry *);
 
 static int failures;
 #define CHECK(what) do { if (!(what)) { printf("FAIL line %d: %s\n", __LINE__, #what); failures++; } } while (0)
-
-// ---------------------------------------------------------------------------
-// Building test data
 
 typedef struct { uint8_t *p; size_t n, cap; } Bytes;
 
@@ -116,7 +101,6 @@ static void pb_bytes(Bytes *b, uint32_t number, const void *data, size_t n) {
 static const uint8_t KEY[32] = {7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7};
 static const uint8_t IV[16] = {9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9};
 
-// Steam's encryption: the IV encrypted on its own, then the padded content in CBC mode.
 static Bytes encrypt(const void *data, size_t n) {
     Bytes out = {0};
     uint8_t iv[32];
@@ -137,7 +121,6 @@ static Bytes encrypt(const void *data, size_t n) {
     return out;
 }
 
-// A zip of `count` files, deflated (method 8) or stored (method 0).
 static Bytes zipped(const char **names, const Bytes *files, int count, int method) {
     Bytes out = {0}, list = {0};
     for (int i = 0; i < count; i++) {
@@ -175,8 +158,6 @@ static Bytes zipped(const char **names, const Bytes *files, int count, int metho
 }
 static Bytes zipped1(const char *name, Bytes file, int method) { return zipped(&name, &file, 1, method); }
 
-// An LZMA stream as Steam has it: five bytes saying how it was packed, then
-// the stream, with or without a marker at its end.
 static Bytes lzma_packed(const void *data, size_t n, int marker, uint32_t dictionary) {
     lzma_options_lzma options;
     lzma_lzma_preset(&options, 6);
@@ -186,7 +167,7 @@ static Bytes lzma_packed(const void *data, size_t n, int marker, uint32_t dictio
     Bytes out = {0};
     uint8_t props[5];
     assert(lzma_properties_encode(&filters[0], props) == LZMA_OK);
-    memcpy(props + 1, &dictionary, 4);      // What it says it needs, which may be far more than it does.
+    memcpy(props + 1, &dictionary, 4);
     put(&out, props, 5);
     size_t room = n + n / 3 + 1024, pos = 0;
     uint8_t *packed = malloc(room);
@@ -196,7 +177,6 @@ static Bytes lzma_packed(const void *data, size_t n, int marker, uint32_t dictio
     return out;
 }
 
-// A chunk's content in one of the three containers.
 static Bytes compressed(const void *data, size_t n, const char *kind) {
     Bytes out = {0};
     uint32_t crc = crc32(0, data, n);
@@ -232,7 +212,6 @@ static Bytes manifest_for(uint64_t depot, const Bytes *mappings, int count, int 
 }
 static Bytes manifest(const Bytes *mappings, int count, int encrypted) { return manifest_for(123, mappings, count, encrypted); }
 
-// A three-chunk file, one chunk per compression format.
 typedef struct { Bytes data, parts[3], chunks[3], responses[3]; uint8_t shas[3][20]; } Fixture;
 
 static Bytes repeat(const char *text, int count) {
@@ -250,7 +229,6 @@ static Fixture fixture(void) {
     uint64_t offset = 0;
     for (int i = 0; i < 3; i++) {
         SHA1(f.parts[i].p, f.parts[i].n, f.shas[i]);
-        // Steam sorts chunks by SHA-1, not offset: here they are last first.
         Bytes *chunk = &f.chunks[2 - i];
         pb_bytes(chunk, 1, f.shas[i], 20); pb_fixed32(chunk, 2, adler0(f.parts[i].p, f.parts[i].n));
         pb_int(chunk, 3, offset); pb_int(chunk, 4, f.parts[i].n);
@@ -278,8 +256,6 @@ static char *hex(const uint8_t *data, size_t n) {
     return out;
 }
 
-// Base64 as Valve writes encrypted file names: 64 characters a line, and a
-// line break after the last, which follows the `=` padding.
 static Bytes base64_lines(const uint8_t *data, size_t n) {
     static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     Bytes plain = {0}, out = {0};
@@ -298,7 +274,6 @@ static Bytes base64_lines(const uint8_t *data, size_t n) {
     return out;
 }
 
-// The text of an error and its causes; the error is freed.
 static const char *words(Err *err) {
     static Buf text;
     buf_clear(&text);
@@ -316,8 +291,6 @@ static Lua lua_with_key(Arena *arena, uint32_t depot) {
     return lua;
 }
 
-// A copy of the data that ends where memory that cannot be read begins, so
-// that reading even one byte past it stops the test.
 static uint8_t *guarded(const void *data, size_t n) {
     static uint8_t *base;
     const size_t room = 8 << 20, page = 4096;
@@ -331,8 +304,6 @@ static uint8_t *guarded(const void *data, size_t n) {
     return copy;
 }
 
-// Change a few bytes of the data, mostly near its start and its end, where
-// lengths and offsets tend to be.
 static void damage(Bytes *b) {
     if (!b->n) return;
     int changes = 1 + rand() % 4;
@@ -345,11 +316,8 @@ static void damage(Bytes *b) {
         }
         b->p[at] = rand() % 3 ? (uint8_t)rand() : b->p[at] ^ (1 << rand() % 8);
     }
-    if (rand() % 8 == 0) b->n -= rand() % (b->n < 40 ? b->n : 40);     // And sometimes its end is missing.
+    if (rand() % 8 == 0) b->n -= rand() % (b->n < 40 ? b->n : 40);
 }
-
-// ---------------------------------------------------------------------------
-// Tests
 
 static void reads_keys_and_names_from_lua(void) {
     Arena arena = {0};
@@ -373,7 +341,6 @@ static void reads_keys_and_names_from_lua(void) {
     uint64_t app = 0; char *name = NULL;
     CHECK(lua_app(&lua, NULL, 0, &app, &name) && app == 2862860 && name && !strcmp(name, "the app"));
     CHECK(lua.build && !strcmp(lua.build, "26508517 (public branch)"));
-    // "Depot <id>" says nothing the ID does not.
     CHECK(lua.names.len == sizeof(LuaName) && !strcmp(lua_name_(&lua, 5), "VC 2022 Redist") && !lua_name_(&lua, 228989));
     LuaAdded *added = (LuaAdded *)lua.added.ptr;
     CHECK(lua.added.len == 5 * sizeof(LuaAdded) && added[0].id == 2862860 && added[1].id == 2862861 && !added[1].name
@@ -386,8 +353,6 @@ static void reads_keys_and_names_from_lua(void) {
     CHECK(lua.keys.len == 0 && lua.added.len == sizeof(LuaAdded) && added[0].id == 5 && !added[0].name && !lua.build);
     lua_free(&lua);
 
-    // Several calls on a line, spaces, a later key for the same depot, a
-    // comment that is "Depot" of another ID, and nothing at all.
     snprintf(text, sizeof text,
              "addappid( 7 ,1,  '%s' ) addappid(8,0,\"%s\"); addappid(+9 -- Depot 7\n"
              "addappid(7, 1, \"%s\")\naddappid(4294967296)\naddappid(12, 1, %s, 5) --   \n\n--\n",
@@ -431,18 +396,15 @@ static void finds_the_app_whether_or_not_its_line_has_a_key(void) {
     Lua lua;
     char text[1000];
     uint64_t app; char *name;
-    // The app's line has a key, and the only line without one is a DLC's.
     snprintf(text, sizeof text, "addappid(10, 1, \"%s\") -- Game\naddappid(11, 1, \"%s\") -- Depot 11\n"
              "addappid(30)\naddappid(30, 1, \"%s\") -- Game - DLC - Depot 30\n", hex(KEY, 32), hex(KEY, 32), hex(KEY, 32));
     parse_lua(text, strlen(text), &lua, &arena);
     CHECK(lua_app(&lua, depots, 2, &app, &name) && app == 10 && !strcmp(name, "Game"));
     lua_free(&lua);
-    // Depots listed before the app are not taken for it.
     snprintf(text, sizeof text, "addappid(11, 1, \"%s\") -- Base\naddappid(10) -- Game\n", hex(KEY, 32));
     parse_lua(text, strlen(text), &lua, &arena);
     CHECK(lua_app(&lua, depots, 2, &app, &name) && app == 10 && !strcmp(name, "Game"));
     lua_free(&lua);
-    // A file that adds only depots names no app.
     snprintf(text, sizeof text, "addappid(11, 1, \"%s\") -- Base\n", hex(KEY, 32));
     parse_lua(text, strlen(text), &lua, &arena);
     CHECK(!lua_app(&lua, depots, 2, &app, &name));
@@ -455,7 +417,6 @@ static void reads_raw_zipped_and_encrypted_manifests(void) {
     Arena arena = {0};
     Lua lua = lua_with_key(&arena, 123), none;
     Buf warnings = {0};
-    // The long name takes more than one line of base64.
     const char *names[2] = {"folder/game.bin", "folder/a name long enough to take two lines of base64.bin"};
     for (int n = 0; n < 2; n++)
         for (int encrypted = 0; encrypted < 2; encrypted++)
@@ -465,7 +426,7 @@ static void reads_raw_zipped_and_encrypted_manifests(void) {
                 for (char *c = windows; *c; c++) if (*c == '/') *c = '\\';
                 Bytes name;
                 if (encrypted) {
-                    Bytes secret = encrypt(windows, strlen(windows) + 1);     // With its 0, as Steam has it.
+                    Bytes secret = encrypt(windows, strlen(windows) + 1);
                     name = base64_lines(secret.p, secret.n);
                     free(secret.p);
                 } else {
@@ -486,12 +447,10 @@ static void reads_raw_zipped_and_encrypted_manifests(void) {
                           && entry->chunks[c].sum == adler0(f.parts[c].p, f.parts[c].n));
                 free(name.p); free(m.p); free(data.p);
             }
-    // Without a key for its depot, a manifest gives no depot and no error.
     Bytes empty = manifest(NULL, 0, 0);
     parse_lua("", 0, &none, &arena);
     Depot *depot = (Depot *)1;
     CHECK(!parse_manifest(empty.p, empty.n, &none, &warnings, &arena, &depot) && !depot);
-    // With one, a manifest without files is a depot without files.
     CHECK(!parse_manifest(empty.p, empty.n, &lua, &warnings, &arena, &depot) && depot && depot->nentries == 0 && depot->size == 0);
     CHECK(warnings.len == 0);
     lua_free(&lua); lua_free(&none);
@@ -518,7 +477,6 @@ static void rejects_broken_manifests_and_skips_symlinks(void) {
     CHECK(strstr(manifest_error((Bytes){0}, 0), "truncated manifest"));
     CHECK(strstr(manifest_error((Bytes){valid.p, valid.n - 1, 0}, 0), "truncated manifest"));
     CHECK(strstr(manifest_error((Bytes){valid.p, 10, 0}, 0), "truncated manifest"));
-    // The chunk listed last dropped, which is the file's first; then its last.
     Bytes missing = mapping(&f, "game.bin", 8);
     missing.n -= f.chunks[2].n + 2;
     CHECK(!strcmp(manifest_error(manifest(&missing, 1, 0), 0), "invalid chunk layout for \"game.bin\""));
@@ -526,7 +484,6 @@ static void rejects_broken_manifests_and_skips_symlinks(void) {
     pb_bytes(&short_of, 1, "game.bin", 8); pb_int(&short_of, 2, f.data.n);
     pb_bytes(&short_of, 6, f.chunks[1].p, f.chunks[1].n); pb_bytes(&short_of, 6, f.chunks[2].p, f.chunks[2].n);
     CHECK(!strcmp(manifest_error(manifest(&short_of, 1, 0), 0), "chunks do not cover \"game.bin\""));
-    // Every chunk twice.
     Bytes doubled = mapping(&f, "game.bin", 8);
     for (int i = 0; i < 3; i++) pb_bytes(&doubled, 6, f.chunks[i].p, f.chunks[i].n);
     CHECK(!strcmp(manifest_error(manifest(&doubled, 1, 0), 0), "invalid chunk layout for \"game.bin\""));
@@ -537,7 +494,6 @@ static void rejects_broken_manifests_and_skips_symlinks(void) {
     CHECK(!strcmp(manifest_error(manifest(&outside, 1, 0), 0), "unsafe path in manifest: \"../outside\""));
     Bytes climbing = mapping(&f, "a\\..\\b", 6);
     CHECK(!strcmp(manifest_error(manifest(&climbing, 1, 0), 0), "unsafe path in manifest: \"a/../b\""));
-    // A name with a 0 in it would be taken for the part before the 0.
     Bytes hidden = mapping(&f, "ok\0/../x", 8);
     CHECK(!strcmp(manifest_error(manifest(&hidden, 1, 0), 0), "unsafe path in manifest: \"ok\\0/../x\""));
     Bytes nameless = {0};
@@ -545,7 +501,7 @@ static void rejects_broken_manifests_and_skips_symlinks(void) {
     CHECK(!strcmp(manifest_error(manifest(&nameless, 1, 0), 0), "unsafe path in manifest: \"\""));
     Bytes latin = mapping(&f, "caf\xe9.bin", 8);
     CHECK(strstr(manifest_error(manifest(&latin, 1, 0), 0), "file name is not UTF-8"));
-    Bytes half = mapping(&f, "a\xed\xa0\x80.bin", 8);        // Half of a UTF-16 pair.
+    Bytes half = mapping(&f, "a\xed\xa0\x80.bin", 8);
     CHECK(strstr(manifest_error(manifest(&half, 1, 0), 0), "file name is not UTF-8"));
     Bytes accented = mapping(&f, "caf\xc3\xa9 \xe2\x82\xac \xf0\x9f\x98\x80.bin", 18);
     Bytes fine = manifest(&accented, 1, 0);
@@ -554,7 +510,6 @@ static void rejects_broken_manifests_and_skips_symlinks(void) {
         CHECK(!parse_manifest(fine.p, fine.n, &lua, &warnings, &arena, &depot) && depot && depot->nentries == 1);
         lua_free(&lua); arena_free(&arena);
     }
-    // A chunk of no bytes, one too large, and one without a SHA-1.
     for (int kind = 0; kind < 3; kind++) {
         Bytes chunk = {0}, m = {0};
         uint64_t size = kind == 0 ? 0 : kind == 1 ? (32u << 20) + 1 : 100;
@@ -563,8 +518,6 @@ static void rejects_broken_manifests_and_skips_symlinks(void) {
         pb_bytes(&m, 1, "x", 1); pb_int(&m, 2, size); pb_bytes(&m, 6, chunk.p, chunk.n);
         CHECK(!strcmp(manifest_error(manifest(&m, 1, 0), 0), "invalid chunk layout for \"x\""));
     }
-    // Damage inside: a field that runs past the end, a number too long, a
-    // kind of value there is no such thing as, and field number 0.
     Bytes cut = {0}; put(&cut, "\x0a\x7f" "abc", 5);
     CHECK(!strcmp(manifest_error(manifest(&cut, 1, 0), 0), "truncated manifest"));
     Bytes long_int = {0}; put(&long_int, "\x10\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01", 12);
@@ -573,26 +526,21 @@ static void rejects_broken_manifests_and_skips_symlinks(void) {
     CHECK(!strcmp(manifest_error(manifest(&group, 1, 0), 0), "unsupported protobuf wire type 3"));
     Bytes zero = {0}; put(&zero, "\x00\x00", 2);
     CHECK(!strcmp(manifest_error(manifest(&zero, 1, 0), 0), "invalid protobuf field"));
-    // Without its payload, or without a depot.
     Bytes bare = {0}; put32(&bare, 0x1F4812BE); put32(&bare, 0); put32(&bare, 0x32C415AB);
     CHECK(!strcmp(manifest_error(bare, 0), "manifest is missing its payload or metadata"));
     CHECK(!strcmp(manifest_error(manifest_for(0, NULL, 0, 0), 0), "manifest has no valid depot ID"));
     CHECK(!strcmp(manifest_error(manifest_for(1ull << 32, NULL, 0, 0), 0), "manifest has no valid depot ID"));
-    // Encrypted names that are not: not base64, not a whole number of
-    // blocks, and encrypted with another key.
     Bytes not_b64 = mapping(&f, "game.bin!", 9);
     CHECK(!strcmp(manifest_error(manifest(&not_b64, 1, 1), 0), "invalid base64 in file name"));
     Bytes short_name = mapping(&f, "Z2FtZQ==\n", 9);
     CHECK(!strcmp(manifest_error(manifest(&short_name, 1, 1), 0), "invalid encrypted data length"));
     Bytes other = mapping(&f, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==", 88);
     CHECK(!strcmp(manifest_error(manifest(&other, 1, 1), 0), "decryption failed (wrong depot key?)"));
-    // A ZIP wrapper with two files in it, and one with none.
     const char *two_names[2] = {"a", "b"};
     Bytes two_files[2] = {valid, valid};
     CHECK(!strcmp(manifest_error(zipped(two_names, two_files, 2, 8), 0), "expected exactly one file in ZIP container"));
     CHECK(!strcmp(manifest_error(zipped(NULL, NULL, 0, 8), 0), "expected exactly one file in ZIP container"));
 
-    // A symbolic link is skipped with a warning, whether its flag or its target says so.
     Arena arena = {0};
     Lua lua = lua_with_key(&arena, 123);
     Buf warnings = {0};
@@ -632,21 +580,19 @@ static void decodes_each_chunk_format_and_checks_it(void) {
         Bytes encoded = compressed(data.p, data.n, kind);
         Err *err = decompress(encoded.p, encoded.n, data.n, &out);
         if (err || out.len != data.n || memcmp(out.ptr, data.p, data.n)) { printf("FAIL: %s: %s\n", kind, words(err)); failures++; }
-        // Declared one byte shorter than it is, and one longer.
         const char *why = decompress_error(encoded, data.n - 1);
         CHECK(strstr(why, strncmp(kind, "lzma", 4) ? "chunk size or checksum mismatch" : "chunk size mismatch"));
         decompress_error(encoded, data.n + 1);
         if (strncmp(kind, "zip", 3)) {
             Bytes bad = copy(encoded.p, encoded.n);
-            bad.p[bad.n - (!strcmp(kind, "zstd") ? 15 : 10)] ^= 1;      // Corrupt the trailing CRC.
+            bad.p[bad.n - (!strcmp(kind, "zstd") ? 15 : 10)] ^= 1;
             why = decompress_error(bad, data.n);
             CHECK(strstr(why, !strcmp(kind, "zstd") ? "zstd container checksums disagree" : "chunk size or checksum mismatch"));
             if (!strcmp(kind, "zstd")) {
-                bad.p[4] ^= 1;                                          // Both CRCs wrong the same way.
+                bad.p[4] ^= 1;
                 CHECK(!strcmp(decompress_error(bad, data.n), "chunk size or checksum mismatch"));
             }
             free(bad.p);
-            // Damage in the middle of the packed content, and its end cut off.
             bad = copy(encoded.p, encoded.n);
             for (size_t i = 20; i < 40 && i < bad.n - 20; i++) bad.p[i] ^= 0x55;
             decompress_error(bad, data.n);
@@ -658,7 +604,6 @@ static void decodes_each_chunk_format_and_checks_it(void) {
             CHECK(strstr(why, !strcmp(kind, "zstd") ? "zstd: " : "lzma: "));
             free(bad.p);
         }
-        // Every way of cutting it short fails, and none crashes.
         for (size_t n = 0; n < encoded.n; n += (encoded.n > 400 ? 7 : 1)) {
             Err *cut = decompress(encoded.p, n, data.n, &out);
             if (!cut) { printf("FAIL: %s cut to %zu bytes was unpacked\n", kind, n); failures++; break; }
@@ -668,14 +613,12 @@ static void decodes_each_chunk_format_and_checks_it(void) {
     }
     CHECK(!strcmp(decompress_error(copy("VSZb, which is nothing known", 28), 10), "unknown chunk compression format"));
     CHECK(!strcmp(decompress_error((Bytes){0}, 0), "unknown chunk compression format"));
-    // Nothing at all, packed.
     for (size_t k = 0; k < sizeof kinds / sizeof *kinds; k++) {
         Bytes encoded = compressed("", 0, kinds[k]);
         Err *err = decompress(encoded.p, encoded.n, 0, &out);
         if (err || out.len != 0) { printf("FAIL: empty %s: %s\n", kinds[k], words(err)); failures++; }
         free(encoded.p);
     }
-    // A megabyte that does not pack at all, as most chunks are.
     Bytes noise = {0};
     srand(3);
     for (int i = 0; i < 1 << 20; i++) put8(&noise, rand() >> 5);
@@ -694,7 +637,6 @@ static void decodes_each_chunk_format_and_checks_it(void) {
     CHECK(!err && out.len == packed.n && !memcmp(out.ptr, packed.p, packed.n));
     CHECK(!strcmp(words(steam_decrypt(encrypted.p, encrypted.n - 1, KEY, &out)), "invalid encrypted data length"));
     CHECK(!strcmp(words(steam_decrypt(encrypted.p, 16, KEY, &out)), "invalid encrypted data length"));
-    // Every length of content, to try every length of padding.
     for (size_t n = 0; n < 70; n++) {
         Bytes secret = encrypt(data.p, n);
         err = steam_decrypt(secret.p, secret.n, KEY, &out);
@@ -714,7 +656,6 @@ static void decodes_each_chunk_format_and_checks_it(void) {
     wrong = chunk; wrong.size++;
     CHECK(!strcmp(words(decode_chunk(encrypted.p, encrypted.n, KEY, &wrong, &out)), "chunk size or checksum mismatch"));
     CHECK(!strcmp(words(decode_chunk(encrypted.p, encrypted.n, zeros, &chunk, &out)), "decryption failed (wrong depot key?)"));
-    // The three chunks of the fixture, as a server would send them.
     for (int i = 0; i < 3; i++) {
         Chunk part = {.size = f.parts[i].n};
         memcpy(part.sha, f.shas[i], 20);
@@ -741,12 +682,11 @@ static void zips_that_are_damaged_give_errors(void) {
             buf_clear(&out);
             CHECK(!zip_read(&archive, &entry, -1, &out) && out.len == files[i].n && !memcmp(out.ptr, files[i].p, out.len));
             buf_clear(&out);
-            Err *err = zip_read(&archive, &entry, 10, &out);        // Cut short, as asked.
+            Err *err = zip_read(&archive, &entry, 10, &out);
             CHECK(!err && out.len == (files[i].n < 10 ? files[i].n : 10) && !memcmp(out.ptr, files[i].p, out.len));
         }
         Next end = zip_next(&archive, &entry);
         CHECK(!end.err && !end.more);
-        // Data before the archive, as a self-extracting one has, and a comment after it.
         Bytes padded = {0};
         put(&padded, "MZ some program", 15); put(&padded, zip.p, zip.n);
         CHECK(!zip_open(padded.p, padded.n, &archive) && archive.base == 15);
@@ -759,19 +699,16 @@ static void zips_that_are_damaged_give_errors(void) {
         CHECK(!zip_open(commented.p, commented.n, &archive) && archive.count == 3);
         free(commented.p);
 
-        // Cut short anywhere, it is no archive or its entries are damaged; never a crash.
         for (size_t n = 0; n < zip.n; n++) {
             Err *err = zip_open(zip.p, n, &archive);
             if (!err) { printf("FAIL: a zip cut to %zu of %zu bytes opened\n", n, zip.n); failures++; break; }
             err_free(err);
         }
-        // With any one byte changed, whatever is read is read from inside it.
         srand(method + 1);
         for (int round = 0; round < 20000; round++) {
             Bytes bad = copy(zip.p, zip.n);
             int changes = 1 + rand() % 3;
             for (int c = 0; c < changes; c++) {
-                // Mostly in the headers and the list, where the offsets and lengths are.
                 size_t at = rand() % 4 ? bad.n - 1 - rand() % 250 : (size_t)rand() % bad.n;
                 bad.p[at] = rand() % 3 ? rand() : bad.p[at] ^ (1 << rand() % 8);
             }
@@ -787,7 +724,6 @@ static void zips_that_are_damaged_give_errors(void) {
             }
             free(bad.p);
         }
-        // An entry that says it is far larger than it is.
         Bytes liar = copy(zip.p, zip.n);
         size_t first_entry = 0;
         for (size_t i = 0; i + 4 < zip.n; i++) if (!memcmp(liar.p + i, "PK\x01\x02", 4)) { first_entry = i; break; }
@@ -798,14 +734,13 @@ static void zips_that_are_damaged_give_errors(void) {
         buf_clear(&out);
         CHECK(!next.err && next.more && zip_read(&archive, &entry, -1, &out) != NULL);
         free(liar.p);
-        // An encrypted entry, a way of packing not known, and zip64.
         Bytes odd = copy(zip.p, zip.n);
         odd.p[first_entry + 8] |= 1;
         CHECK(!zip_open(odd.p, odd.n, &archive));
         next = zip_next(&archive, &entry);
         CHECK(next.more && strstr(words(next.err), "encrypted"));
         next = zip_next(&archive, &entry);
-        CHECK(next.more && !next.err && entry.namelen == 7);        // The one after it is still there.
+        CHECK(next.more && !next.err && entry.namelen == 7);
         odd.p[first_entry + 8] &= ~1; odd.p[first_entry + 10] = 12;
         CHECK(!zip_open(odd.p, odd.n, &archive));
         next = zip_next(&archive, &entry);
@@ -821,8 +756,6 @@ static void zips_that_are_damaged_give_errors(void) {
     CHECK(strstr(words(zip_open(NULL, 0, &archive)), "invalid Zip archive"));
 }
 
-// Whatever is done to a manifest, a chunk or a .lua file, reading it gives
-// a result or an error, and reads nothing outside it.
 static void damaged_input_is_read_within_its_bounds(void) {
     Fixture f = fixture();
     Arena arena = {0};
@@ -871,7 +804,6 @@ static void damaged_input_is_read_within_its_bounds(void) {
         free(bad.p);
     }
     CHECK(unpacked < 40000);
-    // Every length of encrypted data, and of base64.
     for (size_t n = 0; n < 100; n++) {
         err_free(steam_decrypt(guarded(sealed[0].p, n), n, KEY, &out));
         Bytes name = mapping(&f, coded.p, n < coded.n ? n : coded.n), m = manifest(&name, 1, 1);
@@ -892,7 +824,6 @@ static void damaged_input_is_read_within_its_bounds(void) {
         free(bad.p);
         if (round % 1000 == 999) { arena_free(&arena); lua_free(&lua); lua = lua_with_key(&arena, 123); }
     }
-    // Every way of cutting it short, too.
     for (size_t n = 0; n <= strlen(text); n++) {
         Lua cut;
         parse_lua((char *)guarded(text, n), n, &cut, &arena);
@@ -945,11 +876,9 @@ static void reads_packages_built_here(const char *dir) {
           && package->depots[0]->files == 1 && package->depots[0]->size == f.data.n && package->depots[1]->size == 100);
     CHECK(package->nwarnings == 2 && !strcmp(package->warnings[0], "Skipping symbolic link \"bin/link\"")
           && !strcmp(package->warnings[1], "Skipping 13_3.manifest: no key for its depot"));
-    // The later of two records of an app counts, and they are in the order of their apps.
     CHECK(package->nrecords == 2 && package->records[0].app == 10 && !strcmp(package->records[0].json, "{\"new\":1}")
           && package->records[1].app == 777 && !strcmp(package->records[1].json, "{}"));
 
-    // A selection shares the depots and keeps the package it is of alive.
     uint32_t ids[2] = {12, 99};
     Package *kept = package_select(package, ids, 2, 1), *dropped = package_select(package, ids, 2, 0), *all = package_select(package, NULL, 0, 0);
     CHECK(package->refs == 4 && kept->parent == package && kept->refs == 1);
@@ -960,17 +889,16 @@ static void reads_packages_built_here(const char *dir) {
     Package *none = package_select(kept, ids, 2, 0), *again = package_ref(kept);
     CHECK(none->ndepots == 0 && none->parent == kept && kept->refs == 3 && again == kept);
     package_release(again);
-    package_release(package);           // The selections still hold it.
+    package_release(package);
     CHECK(package->refs == 3 && !strcmp(kept->depots[0]->entries[0].name, "readme.txt"));
-    package_release(kept);              // The selection of it still holds it.
+    package_release(kept);
     CHECK(kept->refs == 1 && package->refs == 3);
-    package_release(none);              // Lets go of `kept`, which lets go of the package.
+    package_release(none);
     CHECK(package->refs == 2);
     package_release(dropped);
     package_release(all);
     package_release(NULL);
 
-    // Builds that are no number have no ID.
     const char *builds[] = {"-- Build: public", "-- Build:", "", "-- Build: 99999999999999999999999", "-- Build:   42x"};
     uint64_t ids_of[] = {0, 0, 0, 0, 42};
     for (int i = 0; i < 5; i++) {
@@ -986,7 +914,6 @@ static void reads_packages_built_here(const char *dir) {
         package_release(package);
     }
 
-    // What is wrong with a package, in the Rust program's words.
     snprintf(path, sizeof path, "%s/missing.zip", dir);
     CHECK(!strcmp(package_error(path), "could not read the package: No such file or directory (os error 2)"));
     snprintf(path, sizeof path, "%s/bad.zip", dir);
@@ -1022,26 +949,24 @@ static void reads_packages_built_here(const char *dir) {
         CHECK(!strcmp(package_error(path), "broken.manifest in the package is not a valid manifest: unsafe path in manifest: \"../../etc/passwd\""));
     }
     {
-        // A .lua file that is not text, and an entry whose data is damaged.
         const char *n[] = {"a.lua", "11.manifest"};
         Bytes c[] = {copy("addappid(1) -- \xff\xfe", 17), manifest_for(11, NULL, 0, 0)};
         write_file(path, zipped(n, c, 2, 8));
         CHECK(!strcmp(package_error(path), "could not read a.lua in the package: stream did not contain valid UTF-8"));
         c[0] = copy(lua, strlen(lua));
         Bytes zip = zipped(n, c, 2, 0);
-        zip.p[40] ^= 0x20;              // Inside the stored .lua file: its checksum no longer fits.
+        zip.p[40] ^= 0x20;
         write_file(path, zip);
         CHECK(!strncmp(package_error(path), "could not read a.lua in the package: ", 37));
         zip.p[40] ^= 0x20;
         size_t entry = 0;
         for (size_t i = 0; i + 4 < zip.n; i++) if (!memcmp(zip.p + i, "PK\x01\x02", 4)) { entry = i; break; }
-        zip.p[entry + 10] = 99;         // Packed in a way that is not known.
+        zip.p[entry + 10] = 99;
         write_file(path, zip);
         CHECK(!strncmp(package_error(path), "the package zip is damaged: ", 28));
     }
 }
 
-// An independent reading of a raw manifest's payload, to compare with.
 typedef struct { const uint8_t *p, *end; } Reader;
 static uint64_t read_varint(Reader *r) {
     uint64_t v = 0;
@@ -1115,7 +1040,6 @@ static Package *reads_the_real_package(const char *path, const char *dir) {
     Err *err = read_package(path, &package);
     if (err || !package) { printf("FAIL: %s\n", words(err)); failures++; return NULL; }
     Buf text = {0};
-    // What the Rust program's --list says of it.
     CHECK(package->has_app && package->app == 2440760 && !strcmp(package->app_name, "GRAVHOUNDS"));
     CHECK(!strcmp(package->build, "26772776 (public branch)"));
     uint64_t build = 0;
@@ -1138,7 +1062,6 @@ static Package *reads_the_real_package(const char *path, const char *dir) {
         snprintf(file, sizeof file, "%s/%u_%llu.manifest", dir, depot->id, (unsigned long long)depot->manifest);
         compare_with_raw_manifest(depot, file);
     }
-    // The log has the .lua file, but none of its keys.
     buf_clear(&text);
     log_text(&text);
     CHECK(strstr(text.ptr, "  lua| addappid(2440761, 1, \"<key>\") -- Depot 2440761\n"));
@@ -1152,12 +1075,10 @@ static Package *reads_the_real_package(const char *path, const char *dir) {
     return package;
 }
 
-// Fetch one real chunk of the VC redistributable's depot and decode it.
 static void decodes_a_chunk_from_the_cdn(Package *package) {
     Depot *depot = NULL;
     for (size_t i = 0; i < package->ndepots; i++) if (package->depots[i]->id == 228989) depot = package->depots[i];
     assert(depot);
-    // The largest file, whose chunks are a megabyte each.
     const Entry *entry = NULL;
     for (size_t i = 0; i < depot->nentries; i++)
         if (depot->entries[i].nchunks && (!entry || depot->entries[i].size > entry->size)) entry = &depot->entries[i];
@@ -1189,7 +1110,6 @@ static void decodes_a_chunk_from_the_cdn(Package *package) {
             CHECK(!steam_decrypt(body.ptr, body.len, depot->key, &opened));
             printf("    (packed as %.4s)\n", opened.ptr);
             buf_free(&opened);
-            // The same bytes with another key, and with one bit wrong, do not.
             uint8_t other[32];
             memcpy(other, depot->key, 32); other[5] ^= 1;
             err = decode_chunk(body.ptr, body.len, other, chunk, &plain);
@@ -1208,8 +1128,6 @@ static void decodes_a_chunk_from_the_cdn(Package *package) {
 }
 
 int main(int argc, char **argv) {
-    // depot_test [PACKAGE.zip [net]]: a real package holds depot keys, so the
-    // repository carries none, and without one the checks on it are left out.
     crypto_init();
     log_start("test", argc, argv);
     char dir[] = "/tmp/tp-depot-test-XXXXXX", command[1000];

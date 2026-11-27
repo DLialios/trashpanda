@@ -1,16 +1,8 @@
-; common.asm - what the download and the list of installed files both need:
-; the progress they report to, and where a manifest's entry goes on disk.
-; (In the Rust program these are in download.rs and depot.rs.)
-
 %define MODULE_COMMON
 %include "defs.inc"
 
 section .text
 
-; ---------------------------------------------------------------------------
-; Progress
-
-; progress_new() -> a Progress, all zero, with one owner.
 proc progress_new
     frame
     ccall calloc, 1, Progress_size
@@ -20,14 +12,12 @@ proc progress_new
     done
 endproc
 
-; progress_ref(progress) -> progress, with one more owner.
 public progress_ref
 progress_ref:
     lock inc qword [rdi+Progress.refs]
     mov rax, rdi
     ret
 
-; progress_release(progress): one owner fewer; the last frees it.
 proc progress_release
     frame rbx, r12, r13
     mov rbx, rdi
@@ -51,8 +41,6 @@ proc progress_release
     done
 endproc
 
-; progress_log(progress, format, ...): add a line for the user, which also
-; goes into the session log.
 proc progress_log
     va_enter 2
     lvar .line, Buf_size
@@ -72,8 +60,6 @@ proc progress_log
     done
 endproc
 
-; progress_line(progress, index) -> a copy of that line, to free(), or 0 if
-; there are not that many yet.
 proc progress_line
     frame rbx, r12
     mov rbx, rdi
@@ -97,8 +83,6 @@ proc progress_line
     done
 endproc
 
-; progress_fraction(progress) -> xmm0: done / total as a float; 0 when
-; there is nothing to do.
 public progress_fraction
 progress_fraction:
     pxor xmm0, xmm0
@@ -112,13 +96,6 @@ progress_fraction:
 .end:
     ret
 
-; ---------------------------------------------------------------------------
-; Paths
-
-; check_name(name) -> Err if a manifest's path could escape the output
-; folder: one that starts at the root, or has a part that is empty, only
-; dots and spaces, or holds a colon or a backslash. Manifest names have `/`
-; by now, so a backslash can only be an attempt to climb out on Windows.
 proc check_name
     frame rbx
     mov rbx, rdi
@@ -126,7 +103,7 @@ proc check_name
     je .unsafe
     mov rsi, rdi
 .part:
-    xor ecx, ecx                    ; whether the part has more than dots and spaces
+    xor ecx, ecx
 .byte:
     movzx eax, byte [rsi]
     inc rsi
@@ -145,8 +122,6 @@ proc check_name
     mov ecx, 1
     jmp .byte
 .part_end:
-    ; Rust trims only from the end, but a part is bad only if nothing is
-    ; left, which is the same as it being dots and spaces throughout.
     test ecx, ecx
     jz .unsafe
     test al, al
@@ -158,8 +133,6 @@ proc check_name
     done
 endproc
 
-; destination(root, name, path) -> Err. The output path for a manifest
-; entry, in the Buf `path`, refusing paths through symbolic links.
 proc destination
     lvar .stat, STAT_SIZE
     frame rbx, r12, r13, r14
@@ -172,7 +145,6 @@ proc destination
     ccall buf_clear, rbx
     ccall buf_puts, rbx, r12
 .part:
-    ; As PathBuf::push does: a separator, unless the path is empty or ends in one.
     mov rcx, [rbx+Buf.len]
     test rcx, rcx
     jz .name
@@ -215,8 +187,6 @@ proc destination
     done
 endproc
 
-; path_parent(path) -> the length of the path of the folder it is in: 0 if
-; it names no folder, 1 for a file in the root.
 public path_parent
 path_parent:
     xor eax, eax
@@ -237,8 +207,6 @@ path_parent:
 .end:
     ret
 
-; err_rw(code) -> Err for what pread_exact or pwrite_all returned: an errno,
-; or -1 for a file that ended too soon.
 proc err_rw
     frame
     cmp edi, -1

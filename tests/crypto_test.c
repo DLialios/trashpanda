@@ -1,4 +1,3 @@
-// Checks src/crypto.asm against OpenSSL and zlib.
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -61,7 +60,7 @@ int main(void) {
     for (int i = 0; i < 32; i++) key[i] = i * 7 + 3;
     for (int i = 0; i < 16; i++) iv[i] = 200 - i;
     uint8_t ctx[240 + 16];
-    aes256_decrypt_init(ctx + 1, key);          // Unaligned on purpose.
+    aes256_decrypt_init(ctx + 1, key);
     size_t lens[] = {16, 32, 48, 64, 80, 96, 112, 128, 144, 1024, 1 << 20, (1 << 20) + 16};
     for (size_t i = 0; i < sizeof lens / sizeof *lens; i++) {
         size_t n = lens[i];
@@ -75,10 +74,9 @@ int main(void) {
         assert((size_t)(out + fin) == n);
         aes256_cbc_decrypt(ctx + 1, iv, enc, dec, n);
         if (memcmp(dec, data, n)) { printf("cbc FAILED at %zu\n", n); return 1; }
-        aes256_cbc_decrypt(ctx + 1, iv, enc, enc, n);   // In place.
+        aes256_cbc_decrypt(ctx + 1, iv, enc, enc, n);
         if (memcmp(enc, data, n)) { printf("cbc in place FAILED at %zu\n", n); return 1; }
     }
-    // One block, as the IV of a chunk is encrypted.
     EVP_CIPHER_CTX *e = EVP_CIPHER_CTX_new();
     int out = 0;
     uint8_t block[32];

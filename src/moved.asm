@@ -1,80 +1,57 @@
-; moved.asm - content an update moved. A new version of a file often holds
-; much of the old one's content at other offsets, or in another file, and
-; Steam's own client copies such chunks instead of downloading them. This
-; finds them in what an older version left on disk, and plans the copying.
-
 %define MODULE_MOVED
 %include "defs.inc"
 
-; The chunks looked for are MOVED_WINDOW bytes: Steam cuts files into chunks
-; of 1 MiB; only the last chunk of a file, or one beside a change, is
-; smaller, and those few are downloaded.
 ADLER_MOD   equ 65521
-; What a byte leaving the window takes off the upper sum, for each 1 in it.
-; Small enough that 255 of it is still below the modulus.
 ADLER_OUT   equ MOVED_WINDOW % ADLER_MOD
 %if 255 * ADLER_OUT >= ADLER_MOD
     %error the window is a size the rolling checksum was not written for
 %endif
 SLOT_MUL    equ 0x9E3779B1
 
-; What the threads of one search share.
 struc Search
     .paths:      resq 1
     .wanted:     resq 1
     .nwanted:    resq 1
-    .stop:       resq 1             ; -> a dword; nonzero ends the search
+    .stop:       resq 1
     .places:     resq 1
-    .table:      resq 1             ; a bit for each checksum wanted
-    .shift:      resq 1             ; what turns a hashed checksum into its bit
-    .sums:       resq 1             ; checksum -> the first chunk with it: {sum dd, index + 1 dd}
+    .table:      resq 1
+    .shift:      resq 1
+    .sums:       resq 1
     .sums_shift: resq 1
     .sums_mask:  resq 1
-    .chain:      resq 1             ; for each chunk, the next with the same checksum, plus 1
-    .found:      resq 1             ; a byte for each chunk, set once it is found
-    .left:       resq 1             ; how many are not found yet
-    .segments:   resq 1             ; {file, start, end}, 24 bytes each
+    .chain:      resq 1
+    .found:      resq 1
+    .left:       resq 1
+    .segments:   resq 1
     .nsegments:  resq 1
-    .next:       resq 1             ; the next segment nobody has taken
+    .next:       resq 1
 endstruc
 
 section .data
     align 8
-; How much of a file a thread reads and looks through at a time.
 global moved_segment:data hidden
 moved_segment:  dq 16 << 20
 
 section .text
 
-; Move the checksum one byte along: `out` leaves the window, `new` enters.
-; a is in %1 and b in %2, both below the modulus before and after; eax holds
-; out and edx new, and esi is used up.
-;
-; The lower sum changes by less than 256, so it rarely leaves its range, and
-; the two jumps that catch it when it does, to the labels %3 (under) and %4
-; (over), are almost never taken: the processor guesses them right, and the
-; sum is ready one addition after the one before. `adler_fix` is where they
-; go, and it comes back to the label %5. The upper sum changes by any
-; amount, so it is put right without a jump.
 %macro adler_roll 5
     sub edx, eax
-    add %1, edx                     ; a + new - out: within 255 of its range
+    add %1, edx
     js %3
     cmp %1, ADLER_MOD
     jae %4
 %5:
     imul eax, eax, ADLER_OUT
     mov edx, %1
-    sub edx, eax                    ; a - out * (window mod modulus): above minus one modulus
+    sub edx, eax
     lea esi, [rdx+ADLER_MOD]
     cmovs edx, esi
-    add %2, edx                     ; b + that: below two moduli
+    add %2, edx
     lea esi, [%2-ADLER_MOD]
     cmp %2, ADLER_MOD
     cmovae %2, esi
 %endmacro
 
-; adler_fix a, under, over, back: where adler_roll jumps to put a right.
 %macro adler_fix 4
 %2:
     add %1, ADLER_MOD
@@ -84,9 +61,6 @@ section .text
     jmp %4
 %endmacro
 
-; moved_roll(sum, out, new) -> the checksum of a window one byte further
-; along than the one `sum` is of. The search does this in its own loop; this
-; is the same step on its own, for tests.
 public moved_roll
 moved_roll:
     mov r8d, edi
@@ -101,11 +75,6 @@ moved_roll:
     ret
     adler_fix r8d, .under, .over, .rolled
 
-; moved_search(paths, regions, nregions, wanted, nwanted, threads, &stop, places):
-; look through `regions` of the files `paths` for the chunks in `wanted`,
-; each given by its SHA-1 and checksum and MOVED_WINDOW bytes long, at every
-; offset. Fills in `places`, one for each chunk wanted: the file and offset
-; where it was found, or -1. Setting the dword at `stop` ends it early.
 proc moved_search
     lvar .ctx, Search_size
     lvar .segments, Buf_size
@@ -140,9 +109,6 @@ proc moved_search
     test r12, r12
     jz .return
 
-    ; Almost every offset is ruled out by one bit of a table small enough to
-    ; stay in the processor's cache, without a look at the chunks: 32 bits
-    ; for each chunk wanted, to a power of two, and at least 1024.
     mov rax, r12
     shl rax, 5
     mov ecx, 10
@@ -165,8 +131,6 @@ proc moved_search
     test rax, rax
     jz oom
     mov [rbx+Search.table], rax
-    ; The chunks by checksum: a table with four slots or more for each, so
-    ; that a checksum nobody wants mostly finds an empty slot at once.
     lea rax, [r12*4]
     mov ecx, 4
     cmp rax, 16
@@ -195,7 +159,6 @@ proc moved_search
     jz oom
     mov [rbx+Search.found], rax
     mov [rbx+Search.left], r12
-    ; Last to first, so that chunks with one checksum are chained in order.
     mov r13, r12
 .fill:
     test r13, r13
@@ -233,7 +196,6 @@ proc moved_search
     jmp .fill
 .filled:
 
-    ; Each segment covers the chunks starting in its first moved_segment bytes.
     xor eax, eax
     mov [rbp+.segments+Buf.ptr], rax
     mov [rbp+.segments+Buf.len], rax
@@ -274,7 +236,6 @@ proc moved_search
     mov qword [rbx+Search.next], 0
     test rax, rax
     jz .searched
-    ; A thread with no segment to take would only start and end.
     mov rdi, [rbp+.threads]
     cmp rdi, rax
     cmova rdi, rax
@@ -292,11 +253,6 @@ proc moved_search
     done
 endproc
 
-; One thread of a search: take segments until none are left, the search is
-; stopped, or everything is found.
-;   rbx  the Search             r12  the window's first byte
-;   r13  where the last window of the segment starts
-;   r14d, r15d  the two halves of the window's checksum
 proc search_worker_
     lvar .data
     lvar .cap
@@ -391,7 +347,7 @@ proc search_worker_
 .roll:
     mov r8d, r15d
     shl r8d, 16
-    or r8d, r14d                    ; the checksum of the window at r12
+    or r8d, r14d
     imul r9d, r8d, SLOT_MUL
     shr r9d, cl
     mov edx, r9d
@@ -400,7 +356,6 @@ proc search_worker_
     bt rdx, r9
     jnc .advance
 
-    ; The bit says maybe. Is a chunk with this checksum wanted and not found yet?
     mov rdi, [rbx+Search.sums]
     imul eax, r8d, SLOT_MUL
     mov r11d, ecx
@@ -428,7 +383,6 @@ proc search_worker_
     test esi, esi
     jnz .any
     jmp .advance
-; The checksum says maybe; only the SHA-1 says yes.
 .candidate:
     ccall sha1, r12, MOVED_WINDOW, &rbp+.digest
     mov rsi, [rbp+.head]
@@ -470,7 +424,6 @@ proc search_worker_
     mov [rsi+Place.offset], rax
     lock dec qword [rbx+Search.left]
 .skip:
-    ; An old file's chunks do not overlap: the next starts after this one.
     add r12, MOVED_WINDOW
     jmp .window
 .end:
@@ -478,16 +431,11 @@ proc search_worker_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The order to copy in
-
-; What becomes of a move while the order is worked out.
 UNREAD      equ 0
 HELD        equ 1
 FINISHED    equ 2
 GIVEN_UP    equ 3
 
-; What is read from a file, to find what a write there overwrites.
 struc Source
     .file:      resq 1
     .start:     resq 1
@@ -495,26 +443,20 @@ struc Source
     .index:     resq 1
 endstruc
 
-; moved_schedule(moves, nmoves, budget, steps): put `moves` in an order in
-; which none overwrites what a later one still has to read, since they copy
-; within the same files, and append the steps to the Buf `steps`. Where
-; moves wait on each other in a ring (two chunks swapping places), one is
-; held in memory, up to `budget` bytes in all; past that it is left out, to
-; be downloaded.
 proc moved_schedule
     lvar .steps
     lvar .budget
-    lvar .src                       ; every move's Source, by file, start, end, index
+    lvar .src
     lvar .longest
-    lvar .arrays                    ; the memory of the arrays below
-    lvar .waits, Buf_size           ; for each move in turn, the moves that must be read before it is written
-    lvar .woff                      ; where each move's are in .waits
-    lvar .wlen                      ; and how many
-    lvar .waiting                   ; how many of them are not read yet
-    lvar .boff                      ; where each move's are in .blocks
-    lvar .blocks                    ; for each move in turn, the moves waiting for it
+    lvar .arrays
+    lvar .waits, Buf_size
+    lvar .woff
+    lvar .wlen
+    lvar .waiting
+    lvar .boff
+    lvar .blocks
     lvar .state
-    lvar .ready                     ; a queue of the moves that wait for nothing
+    lvar .ready
     lvar .rhead
     lvar .rtail
     lvar .visited
@@ -563,7 +505,6 @@ proc moved_schedule
     add rax, rcx
     mov [rbp+.state], rax
 
-    ; What is read from each file, in order of where.
     xor ecx, ecx
     mov rdi, [rbp+.src]
     mov rsi, r12
@@ -587,7 +528,6 @@ proc moved_schedule
     mov [rbp+.longest], r8
     ccall qsort, [rbp+.src], r13, Source_size, &.compare
 
-    ; For each move, the moves whose source one of its writes runs over.
     xor r14d, r14d
 .wait_move:
     cmp r14, r13
@@ -613,8 +553,6 @@ proc moved_schedule
     mov rdx, r10
     add rdx, [rbx+Move.size]
     mov [rbp+.end], rdx
-    ; No source that starts a longest move or more before the write can
-    ; reach it; the first that might is found by halving.
     xor esi, esi
     mov rdi, r13
     mov r8, [rbp+.src]
@@ -663,7 +601,6 @@ proc moved_schedule
     ccall buf_push8, &rbp+.waits, rax
     jmp .over
 .wait_sort:
-    ; In order, and each only once.
     mov rcx, [rbp+.woff]
     mov rax, [rcx+r14*8]
     mov rsi, [rbp+.waits+Buf.len]
@@ -703,9 +640,6 @@ proc moved_schedule
     jmp .wait_move
 .waits_done:
 
-    ; The other way round: for each move, the moves that wait for it, in
-    ; the order they were found. First how many each has, then where each
-    ; one's start, then the moves themselves.
     mov r8, [rbp+.waits+Buf.ptr]
     mov r9, [rbp+.waits+Buf.len]
     shr r9, 3
@@ -736,7 +670,7 @@ proc moved_schedule
     mov r11, rax
     mov r8, [rbp+.waits+Buf.ptr]
     mov r10, [rbp+.boff]
-    mov r9, [rbp+.ready]            ; for now: where each move's next goes
+    mov r9, [rbp+.ready]
     xor ecx, ecx
 .block_start:
     cmp rcx, r13
@@ -747,8 +681,8 @@ proc moved_schedule
     jmp .block_start
 .block_fill:
     mov rsi, [rbp+.wlen]
-    xor ecx, ecx                    ; the move
-    xor edx, edx                    ; where in .waits
+    xor ecx, ecx
+    xor edx, edx
 .block_move:
     cmp rcx, r13
     jae .blocks_done
@@ -768,7 +702,6 @@ proc moved_schedule
     jmp .block_move
 .blocks_done:
 
-    ; The moves that wait for nothing can go at once.
     mov r14, [rbp+.state]
     mov r15, [rbp+.waiting]
     mov r9, [rbp+.ready]
@@ -805,7 +738,7 @@ proc moved_schedule
     dec qword [rbp+.left]
     cmp byte [r14+rbx], HELD
     mov byte [r14+rbx], FINISHED
-    jne .unblock                    ; its content has just been read
+    jne .unblock
     imul rax, rbx, Move_size
     mov rax, [r12+rax+Move.size]
     sub [rbp+.held], rax
@@ -813,9 +746,6 @@ proc moved_schedule
 .none_ready:
     cmp qword [rbp+.left], 0
     je .finish
-    ; Every move left waits on another, so some wait in a ring. Walk from
-    ; one to a move it waits on until a move comes round again: that one is
-    ; on a ring, and reading it now lets the others go.
     mov rcx, [rbp+.cursor]
 .cursor_next:
     cmp rcx, r13
@@ -842,7 +772,7 @@ proc moved_schedule
     lea rdi, [rdi+rsi*8]
 .walk_find:
     test rcx, rcx
-    jz .finish                      ; cannot be: it waits on a move not read
+    jz .waits_on_nothing
     mov rax, [rdi]
     add rdi, 8
     dec rcx
@@ -850,6 +780,8 @@ proc moved_schedule
     jne .walk_find
     mov rbx, rax
     jmp .walk
+.waits_on_nothing:
+    ccall die, `trashpanda: a move waits on no move that is still to be read\n`
 .on_ring:
     imul rax, rbx, Move_size
     mov rax, [r12+rax+Move.size]
@@ -862,10 +794,8 @@ proc moved_schedule
     ccall buf_push8, [rbp+.steps], rsi
     jmp .unblock
 .give_up:
-    mov byte [r14+rbx], GIVEN_UP    ; it is downloaded instead
+    mov byte [r14+rbx], GIVEN_UP
     dec qword [rbp+.left]
-; The move rbx has just been read, or never will be: those waiting for it
-; wait for one fewer.
 .unblock:
     mov rax, [rbp+.boff]
     mov rsi, [rax+rbx*8]
@@ -894,7 +824,6 @@ proc moved_schedule
 .return:
     done
 
-; Orders two Sources by file, then start, then end, then index.
 .compare:
     xor ecx, ecx
 .compare_field:

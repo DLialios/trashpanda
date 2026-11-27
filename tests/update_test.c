@@ -1,8 +1,3 @@
-// Exercises src/update.asm: versions, latest.json, minisign signatures, and
-// installing a build over a stand-in for the program, from a stand-in for
-// GitHub Releases that runs in this process. Needs the minisign tool for the
-// signatures it makes itself. With the argument "live" it also asks the
-// project's real releases.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <assert.h>
@@ -44,31 +39,24 @@ Err *updater_install(void *, Release *, Buf *);
 Err *updater_install_at(void *, Release *, const char *);
 void release_free(Release *);
 Err *update_restart(const char *);
-// Not in defs.inc: what the Rust tests reach as `download` and as
-// `install_at` with a closure, and the check under both.
 Err *updater_install_with(void *, Release *, const char *, Swap *, void *);
 Err *updater_download(void *, Release *, Buf *);
 Err *update_verify_(void *, const void *, size_t, const char *, size_t, Release *);
 
 #define ERR_UNWRITABLE 6
 
-// A throwaway key pair made for the Rust tests with `minisign -G -W`; its
-// secret half is gone. The signatures were made with minisign 0.12.
 static const char TEST_KEY[] = "untrusted comment: minisign public key DF451113307EDA6E\n"
     "RWRu2n4wExFF30L2IgjCZhJtN6HAAyXjwQ2C6sp//k5sagAycmQAOVzz\n";
 static const char NEW_BUILD[] = "new build\n";
-// NEW_BUILD, signed as trashpanda 0.3.0 for linux-x86_64.
 static const char NEW_SIGNATURE[] = "untrusted comment: signature from minisign secret key\n"
     "RURu2n4wExFF3581XhIiZtnSuYZ6DVM8tfXptNWvgEy7VOYBCHGCJvu7fbvtKeCo74Q3iS6x8OWOvC4l61Ajh1+BMIaFBAUuVQA=\n"
     "trusted comment: trashpanda 0.3.0 linux-x86_64\n"
     "8LFnWuWr+TciEqxVU4rb2++mEBCsEvQt9iFHLVLX7XaWYbB50mtzMjzGaj25L9+eZn/q0a4bA5LQu6DGtf+nDw==\n";
 static const char OLD_BUILD[] = "old build\n";
-// OLD_BUILD, signed as trashpanda 0.1.0 for linux-x86_64.
 static const char OLD_SIGNATURE[] = "untrusted comment: signature from minisign secret key\n"
     "RURu2n4wExFF3x3UBWBAfA2sNZ2VJ1O09ruVwcE2MrM4OyepbxJeYMud2Ki/HWz4wdBEzBzQT9IlShaRjg7y5MUBqVsyjMSZzQA=\n"
     "trusted comment: trashpanda 0.1.0 linux-x86_64\n"
     "Azo82RRrRwWSJTLG94b/WDqMM4jZefMr3zED3JufSvwCPY1KsllRPWT+zINgJm1nI+lhXsxTtZYJEE+yVz7pCQ==\n";
-// NEW_BUILD, signed as trashpanda 0.3.0 for linux-x86_64 with another key.
 static const char FOREIGN_SIGNATURE[] = "untrusted comment: signature from minisign secret key\n"
     "RURc1oXKTT6tUZMiWTKWH3KK3KGrSN851gVeGfVTqTIwWgzTM2RoOmW0bNpeZ8N9ChvGI1H2p5Io8u8c1j6VlH5xtOM5EEXukgc=\n"
     "trusted comment: trashpanda 0.3.0 linux-x86_64\n"
@@ -77,10 +65,6 @@ static const char FOREIGN_SIGNATURE[] = "untrusted comment: signature from minis
 #define WINDOWS "trashpanda-windows-x86_64.exe"
 
 static char scratch[] = "/tmp/tp-update-XXXXXX";
-
-// ---------------------------------------------------------------------------
-// A stand-in for GitHub Releases: latest/download/ redirects to the release
-// `tag`, which holds the files.
 
 typedef struct { char path[200]; const char *data; size_t len; } Served;
 typedef struct {
@@ -183,7 +167,6 @@ static const char *latest(const char *version) {
     return out;
 }
 
-// Release `version` with `build` and `signature` as the build for `asset`.
 static Server *release_with(const char *version, const char *asset, const char *build, size_t build_len, const char *signature) {
     char tag[32], name[100];
     snprintf(tag, sizeof tag, "v%s", version);
@@ -216,9 +199,6 @@ static void *updater_of(Server *server, const char *platform, const char *curren
     return updater_for(server, platform, current, TEST_KEY);
 }
 
-// ---------------------------------------------------------------------------
-// Files
-
 static char *temp_dir(const char *name) {
     char *path = malloc(300);
     snprintf(path, 300, "%s/%s", scratch, name);
@@ -241,7 +221,6 @@ static int holds(const char *path, const char *data, size_t len) {
     return same;
 }
 
-// How many files are in `dir`, and how many of them an update left behind.
 static int count(const char *dir, int staged_only) {
     DIR *d = opendir(dir);
     assert(d);
@@ -268,7 +247,6 @@ static char *chain(Err *error) {
 #define CONTAINS(text, part) do { if (!strstr(text, part)) { \
     printf("FAIL line %d: %s\n  lacks: %s\n", __LINE__, text, part); exit(1); } } while (0)
 
-// Put the build in the program's place by copying it, as the Rust tests do.
 static int copy_into_place(const char *staged, const char *exe, void *argument) {
     (void)argument;
     struct stat st;
@@ -280,9 +258,6 @@ static int copy_into_place(const char *staged, const char *exe, void *argument) 
     return 0;
 }
 
-// Offer release 0.3.0 to a 0.2.0 build for `platform`, serving `build` and
-// `signature` for it, and return why installing it failed. The program
-// must be left as it was.
 static char *refusal(const char *name, const char *platform, const char *key, const char *build, size_t build_len, const char *signature) {
     const char *asset = strncmp(platform, "windows", 7) ? LINUX : WINDOWS;
     Server *server = release_with("0.3.0", asset, build, build_len, signature);
@@ -306,8 +281,6 @@ static char *refusal(const char *name, const char *platform, const char *key, co
     return why;
 }
 
-// ---------------------------------------------------------------------------
-
 static void compares_versions_by_number(void) {
     Version a = version("0.10.0"), b = version("0.9.9");
     assert(version_cmp(&a, &b) == 1 && version_cmp(&b, &a) == -1 && version_cmp(&a, &a) == 0);
@@ -323,12 +296,10 @@ static void compares_versions_by_number(void) {
                          "18446744073709551616.0.0", " 1.2.3", "1.2.3 ", "-1.2.3"};
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
         if (version_parse(bad[i], strlen(bad[i]), &a)) { printf("should not be a version: %s\n", bad[i]); exit(1); }
-    // The key in minisign.pub and this build's version are usable.
     void *updater = updater_new();
     assert(updater);
     updater_free(updater);
     updater_free(NULL);
-    // A key that is none is refused.
     const char *keys[] = {"", "untrusted comment: nothing after it\n", "comment\nnot base64!\n", "comment\nAAAA\n",
                           "comment\nRWRu2n4wExFF30L2IgjCZhJtN6HAAyXjwQ2C6sp//k5sagAycmQAOVz\n",
                           "comment\nWFhu2n4wExFF30L2IgjCZhJtN6HAAyXjwQ2C6sp//k5sagAycmQAOVzz\n"};
@@ -354,7 +325,6 @@ static void reads_latest_json(void) {
     snprintf(page, sizeof page, "%s/releases/tag/v0.3.0", server->url);
     assert(!strcmp(release.page, page) && !strcmp(release.asset, LINUX));
     release_free(&release);
-    // A release that is not newer is not offered, whatever else it holds.
     json = latest("0.2.0");
     newer = 7;
     assert(!updater_parse_latest(linux_updater, json, strlen(json), &release, &newer) && newer == 0);
@@ -403,14 +373,11 @@ static void installs_a_signed_newer_build(void) {
     assert(!updater_install_with(updater, &release, exe, copy_into_place, NULL));
     assert(holds(exe, NEW_BUILD, strlen(NEW_BUILD)));
     assert(count(dir, 1) == 0);
-    // latest.json is found through the redirect, the build in the release it names.
     const char *expected[] = {"/releases/latest/download/latest.json", "/releases/download/v0.3.0/latest.json",
                               "/releases/download/v0.3.0/" LINUX, "/releases/download/v0.3.0/" LINUX ".minisig"};
     assert(server->nrequests == 4);
     for (int i = 0; i < 4; i++) assert(!strcmp(server->requests[i], expected[i]));
 
-    // As the program does it: the build is renamed into the program's place,
-    // and can be run.
     write_file(exe, OLD_BUILD, strlen(OLD_BUILD));
     assert(chmod(exe, 0644) == 0);
     assert(!updater_install_at(updater, &release, exe));
@@ -419,13 +386,11 @@ static void installs_a_signed_newer_build(void) {
     assert(stat(exe, &st) == 0 && (st.st_mode & 0777) == 0755);
     assert(count(dir, 0) == 1);
 
-    // Once on 0.3.0, there is nothing to offer.
     void *current = updater_of(server, "linux-x86_64", "0.3.0");
     Release none = {0};
     newer = 7;
     assert(!updater_check(current, &none, &newer) && newer == 0);
     updater_free(current);
-    // An unreachable server is an error, not "up to date".
     Version v = version("0.4.0");
     void *gone = NULL;
     assert(!updater_with("http://127.0.0.1:9/releases/", "linux-x86_64", &v, TEST_KEY, &gone));
@@ -434,7 +399,6 @@ static void installs_a_signed_newer_build(void) {
     err_free(error);
     updater_free(gone);
 
-    // The session log has the story, in the Rust program's words.
     Buf log = {0};
     log_text(&log);
     CONTAINS(log.ptr, "update: GET http://127.0.0.1:");
@@ -457,8 +421,6 @@ static void installs_a_signed_newer_build(void) {
 
 typedef struct { Release *release; const char *exe; } Second;
 
-// A second update starts after the first has checked its build, and fails
-// to download its own.
 static int second_update(const char *staged, const char *exe, void *argument) {
     Second *second = argument;
     Version v = version("0.2.0");
@@ -498,7 +460,6 @@ static void refuses_to_install_where_the_program_no_longer_is(void) {
     uint64_t newer = 0;
     assert(!updater_check(updater, &release, &newer) && newer == 1);
     char *dir = temp_dir("replaced"), exe[400];
-    // What Linux calls a program that was replaced while it ran.
     snprintf(exe, sizeof exe, "%s/trashpanda (deleted)", dir);
     Err *error = updater_install_at(updater, &release, exe);
     assert(error);
@@ -507,7 +468,6 @@ static void refuses_to_install_where_the_program_no_longer_is(void) {
     err_free(error);
     assert(count(dir, 0) == 0);
     assert(!requested(server, LINUX));
-    // A folder is no program either, and the root has no folder to write to.
     error = updater_install_at(updater, &release, dir);
     assert(error);
     CONTAINS(error->msg, "it was moved or updated while it ran");
@@ -528,7 +488,6 @@ static void refuses_builds_without_a_good_signature(void) {
     char tampered[sizeof NEW_BUILD];
     memcpy(tampered, NEW_BUILD, sizeof NEW_BUILD);
     tampered[0] ^= 1;
-    // The trusted comment changed after it was signed, and a signature cut short.
     char comment[sizeof NEW_SIGNATURE], cut[sizeof NEW_SIGNATURE], crlf[2 * sizeof NEW_SIGNATURE] = "";
     memcpy(comment, NEW_SIGNATURE, sizeof NEW_SIGNATURE);
     memcpy(strstr(comment, "0.3.0"), "0.3.1", 5);
@@ -548,7 +507,6 @@ static void refuses_builds_without_a_good_signature(void) {
         CONTAINS(error, cases[i].reason);
         CONTAINS(error, "refusing the download of version 0.3.0: ");
     }
-    // A signature file with Windows line ends reads the same.
     for (const char *from = NEW_SIGNATURE; *from; from++) {
         if (*from == '\n') strcat(crlf, "\r");
         strncat(crlf, from, 1);
@@ -567,7 +525,6 @@ static void refuses_builds_without_a_good_signature(void) {
 }
 
 static void refuses_downgrades(void) {
-    // An older release is not offered.
     Server *server = release_with("0.1.0", LINUX, OLD_BUILD, strlen(OLD_BUILD), OLD_SIGNATURE);
     void *updater = updater_of(server, "linux-x86_64", "0.2.0");
     Release release = {0};
@@ -575,10 +532,8 @@ static void refuses_downgrades(void) {
     assert(!updater_check(updater, &release, &newer) && newer == 0);
     updater_free(updater);
     stop(server);
-    // An old build, properly signed, served as the new version.
     char *error = refusal("downgrade", "linux-x86_64", TEST_KEY, OLD_BUILD, strlen(OLD_BUILD), OLD_SIGNATURE);
     CONTAINS(error, "refusing the download of version 0.3.0: it is signed as version 0.1.0");
-    // A signed build that is not newer than the running one.
     server = release_with("0.3.0", LINUX, NEW_BUILD, strlen(NEW_BUILD), NEW_SIGNATURE);
     updater = updater_of(server, "linux-x86_64", "0.2.0");
     assert(!updater_check(updater, &release, &newer) && newer == 1);
@@ -596,7 +551,6 @@ static void refuses_downgrades(void) {
 }
 
 static void refuses_builds_for_another_platform(void) {
-    // The Linux build, uploaded as the Windows one.
     char *error = refusal("platform", "windows-x86_64", TEST_KEY, NEW_BUILD, strlen(NEW_BUILD), NEW_SIGNATURE);
     CONTAINS(error, "refusing the download of version 0.3.0: it is signed as a build for linux-x86_64, not windows-x86_64");
 }
@@ -612,7 +566,7 @@ static void sends_users_to_the_release_page_when_the_folder_is_read_only(void) {
     write_file(exe, OLD_BUILD, strlen(OLD_BUILD));
     assert(chmod(dir, 0555) == 0);
     snprintf(probe, sizeof probe, "%s/probe", dir);
-    FILE *ignored = fopen(probe, "w");      // Root ignores permissions.
+    FILE *ignored = fopen(probe, "w");
     if (ignored) {
         fclose(ignored);
         printf("update: (running as root: the read-only folder is not tried)\n");
@@ -626,7 +580,6 @@ static void sends_users_to_the_release_page_when_the_folder_is_read_only(void) {
         if (strcmp(error->msg, expected)) { printf("FAIL: %s\n  want: %s\n", error->msg, expected); exit(1); }
         err_free(error);
         assert(holds(exe, OLD_BUILD, strlen(OLD_BUILD)));
-        // It gives up before downloading the build.
         assert(!requested(server, LINUX));
     }
     assert(chmod(dir, 0755) == 0);
@@ -652,14 +605,12 @@ static void run(const char *format, ...) {
     if (system(command) != 0) { printf("failed: %s\n", command); exit(1); }
 }
 
-// Signatures made here and now, with a key pair of this run.
 static void checks_signatures_made_with_minisign(void) {
     if (system("command -v minisign >/dev/null") != 0) {
         printf("update: (no minisign tool: its signatures are not tried)\n");
         return;
     }
     char *dir = temp_dir("signed");
-    // A megabyte and a bit, so that the hash is of more than one block.
     size_t size = (1 << 20) + 12345;
     char *build = malloc(size), path[400];
     for (size_t i = 0; i < size; i++) build[i] = (char)(i * 2654435761u >> 13);
@@ -703,8 +654,6 @@ static void checks_signatures_made_with_minisign(void) {
         Err *error = update_verify_(updater, build, size, signature, strlen(signature), &release);
         if (!cases[i].reason) {
             if (error) { printf("FAIL: %s refused: %s\n", cases[i].file, error->msg); exit(1); }
-            // The same signature for anything else is refused: one byte
-            // changed, at either end or in the middle, or one more or fewer.
             size_t at[] = {0, size / 2, size - 1};
             for (int j = 0; j < 3; j++) {
                 build[at[j]] ^= 0x40;
@@ -720,8 +669,6 @@ static void checks_signatures_made_with_minisign(void) {
             error = update_verify_(updater, build, 0, signature, strlen(signature), &release);
             assert(error);
             err_free(error);
-            // So is one whose signed comment was changed, or whose second
-            // signature is another's.
             char *changed = strdup(signature);
             memcpy(strstr(changed, "9.9.9"), "9.9.8", 5);
             error = update_verify_(updater, build, size, changed, strlen(changed), &release);
@@ -737,8 +684,6 @@ static void checks_signatures_made_with_minisign(void) {
         }
         free(signature);
     }
-    // The release it is signed as has to be the one that was offered, and
-    // newer than this build.
     snprintf(path, sizeof path, "%s/good.minisig", dir);
     char *signature = slurp(path);
     release.version = version("9.9.10");
@@ -756,7 +701,6 @@ static void checks_signatures_made_with_minisign(void) {
     err_free(error);
     updater_free(updater);
 
-    // The whole way, from a release: check, download, verify, rename into place.
     Server *server = release_with("9.9.9", LINUX, build, size, signature);
     updater = updater_for(server, "linux-x86_64", "0.4.0", key);
     Release offered = {0};
@@ -789,7 +733,6 @@ static void starts_the_program_again(void) {
     for (int tries = 0; tries < 200 && access(marker, F_OK) != 0; tries++) usleep(10000);
     usleep(20000);
     assert(holds(marker, "started with 0 arguments\n", 25));
-    // What cannot be started is an error, in the system's words.
     Err *error = update_restart("/tmp/tp-update-no-such-program");
     assert(error && error->kind == 1 && error->code == ENOENT);
     assert(!strcmp(error->msg, "No such file or directory (os error 2)"));
@@ -801,8 +744,6 @@ static void starts_the_program_again(void) {
     free(dir);
 }
 
-// Ask the project's real releases, and check the real 0.4.0 build against
-// the key that is assembled in.
 static void asks_the_real_releases(void) {
     void *updater = updater_new();
     Release release = {0};
@@ -814,7 +755,6 @@ static void asks_the_real_releases(void) {
     else printf("update: live: 0.4.0 is the newest version\n");
     if (newer) release_free(&release);
 
-    // To this build, 0.4.0 is not newer; everything before that has to hold.
     Release real = {.version = version("0.4.0"), .page = strdup("page"), .asset = strdup(LINUX)};
     Buf build = {0};
     error = updater_download(updater, &real, &build);
@@ -824,7 +764,6 @@ static void asks_the_real_releases(void) {
     err_free(error);
     updater_free(updater);
 
-    // To a 0.3.9 with the same key, it is an update.
     Buf key = {0}, signature = {0};
     assert(!file_read_all("minisign.pub", &key));
     Version before = version("0.3.9");
@@ -833,7 +772,6 @@ static void asks_the_real_releases(void) {
     error = updater_download(updater, &real, &build);
     if (error) { printf("update: LIVE: the 0.4.0 build was refused: %s\n", chain(error)); exit(1); }
     assert(build.len > 1 << 20 && !memcmp(build.ptr, "\x7f" "ELF", 4));
-    // With one byte flipped, it is no longer what was signed.
     char path[400];
     snprintf(path, sizeof path, "%s/live.minisig", scratch);
     run("curl -sSL -o %s https://github.com/DLialios/trashpanda/releases/download/v0.4.0/" LINUX ".minisig", path);
@@ -845,7 +783,6 @@ static void asks_the_real_releases(void) {
     printf("update: live: with a byte flipped: %s\n", error->msg);
     CONTAINS(error->msg, "it is not signed with the trashpanda release key (The signature verification failed)");
     err_free(error);
-    // For Windows, the Linux build is refused.
     build.ptr[build.len / 3] ^= 1;
     updater_free(updater);
     assert(!updater_with("https://github.com/DLialios/trashpanda/releases", "windows-x86_64", &before, key.ptr, &updater));

@@ -1,16 +1,8 @@
-; rt.asm - the runtime: what the rest of the program is written with.
-; Buffers and formatting, a hash map, an arena, errors, files, threads and
-; the clock. Layouts are in rt.inc.
-
 %define MODULE_RT
 %include "rt.inc"
 
 section .text
 
-; ---------------------------------------------------------------------------
-; Giving up
-
-; oom: out of memory. Does not return.
 public oom
 oom:
     and rsp, -16
@@ -20,7 +12,6 @@ oom:
 .msg: db "trashpanda: out of memory", 10, 0
     section .text
 
-; die(text): write text to stderr and abort. Does not return.
 public die
 die:
     and rsp, -16
@@ -32,11 +23,6 @@ die:
     call write wrt ..plt
     call abort wrt ..plt
 
-; ---------------------------------------------------------------------------
-; Buf
-
-; buf_reserve(buf, extra) -> the buffer's memory, with room for `extra`
-; more bytes and the 0 after them.
 proc buf_reserve
     frame rbx, r12
     mov rbx, rdi
@@ -62,7 +48,6 @@ proc buf_reserve
     done
 endproc
 
-; buf_put(buf, bytes, count)
 proc buf_put
     frame rbx, r12, r13
     mov rbx, rdi
@@ -82,7 +67,6 @@ proc buf_put
     done
 endproc
 
-; buf_putc(buf, byte)
 proc buf_putc
     frame rbx, r12
     mov rbx, rdi
@@ -95,7 +79,6 @@ proc buf_putc
     done
 endproc
 
-; buf_puts(buf, text): append a C string; a null pointer adds nothing.
 proc buf_puts
     frame rbx, r12
     mov rbx, rdi
@@ -108,7 +91,6 @@ proc buf_puts
     done
 endproc
 
-; buf_pad(buf, byte, count): append `byte` count times.
 proc buf_pad
     frame rbx, r12, r13
     mov rbx, rdi
@@ -128,7 +110,6 @@ proc buf_pad
     done
 endproc
 
-; buf_alloc(buf, count) -> `count` new bytes at the end, all 0.
 proc buf_alloc
     frame rbx, r12
     mov rbx, rdi
@@ -142,7 +123,6 @@ proc buf_alloc
     done
 endproc
 
-; buf_push8(buf, value): append 8 bytes.
 proc buf_push8
     frame rbx, r12
     mov rbx, rdi
@@ -155,7 +135,6 @@ proc buf_push8
     done
 endproc
 
-; buf_free(buf): free the memory; the buffer is empty and usable again.
 proc buf_free
     frame rbx
     mov rbx, rdi
@@ -167,7 +146,6 @@ proc buf_free
     done
 endproc
 
-; buf_clear(buf): empty it, keeping its memory.
 public buf_clear
 buf_clear:
     mov qword [rdi+Buf.len], 0
@@ -178,7 +156,6 @@ buf_clear:
 .end:
     ret
 
-; buf_cstr(buf) -> its text as a C string, never null.
 proc buf_cstr
     frame rbx
     mov rbx, rdi
@@ -188,7 +165,6 @@ proc buf_cstr
     done
 endproc
 
-; buf_take(buf) -> its text as a C string to free(); the buffer is empty after.
 proc buf_take
     frame rbx
     mov rbx, rdi
@@ -200,8 +176,6 @@ proc buf_take
     done
 endproc
 
-; buf_put_quoted(buf, bytes, count): text in double quotes with the escapes
-; Rust's {:?} uses.
 proc buf_put_quoted
     frame rbx, r12, r13, r14
     mov rbx, rdi
@@ -253,25 +227,6 @@ proc buf_put_quoted
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Formatting
-;
-; buf_vfmt(buf, format, arguments): append `format`, with each directive
-; replaced by the next of `arguments`, an array of 8-byte values:
-;
-;   %s  a C string              %S  bytes and their count (two arguments)
-;   %q  a C string, quoted      %Q  bytes and their count, quoted
-;   %u  unsigned decimal        %d  signed decimal
-;   %x  hexadecimal             %c  one byte
-;   %f  a double, as its bits   %b  true or false
-;   %H  a size in bytes, as "1.5 GiB"
-;   %T  a time in seconds, as "6m 15s"
-;   %D  a Unix time, as its date
-;   %e  an Err and its causes   %%  a percent sign
-;
-; Between the % and the letter may come `0` (pad numbers with zeros), `-`
-; (pad on the right), a width, and for %f a `.` and the digits after the
-; point.
 proc buf_vfmt
     lvar .prec
     lvar .p
@@ -305,8 +260,8 @@ proc buf_vfmt
     ccall buf_put, rbx, rsi, rdx
 .parse:
     inc r12
-    xor r14d, r14d                  ; width
-    xor r15d, r15d                  ; 1: zeros, 2: pad on the right
+    xor r14d, r14d
+    xor r15d, r15d
     mov qword [rbp+.prec], -1
 .flags:
     movzx eax, byte [r12]
@@ -379,7 +334,7 @@ proc buf_vfmt
     je .D
     cmp al, 'e'
     je .e
-    ccall buf_putc, rbx, rax        ; %% and anything unknown
+    ccall buf_putc, rbx, rax
     jmp .next
 
 .s: mov rax, [r13]
@@ -502,7 +457,6 @@ proc buf_vfmt
     add r13, 8
     jmp .next
 
-; Append the text at .p, .n bytes long, padded to the width.
 .emit:
     mov rdx, r14
     sub rdx, [rbp+.n]
@@ -525,7 +479,6 @@ proc buf_vfmt
     ccall buf_pad, rbx, ' ', rdx
     jmp .next
 
-; Write the decimal digits of rax ending just before rdi; rdi -> the first.
 .digits_of:
     mov ecx, 10
 .digits_loop:
@@ -546,7 +499,6 @@ proc buf_vfmt
 .hexdigits: db "0123456789abcdef"
 endproc
 
-; buf_fmt(buf, format, ...)
 proc buf_fmt
     va_enter 2
     frame
@@ -554,7 +506,6 @@ proc buf_fmt
     done
 endproc
 
-; human_into(text, bytes) -> length. "512 B", "1.5 KiB" ... "2.0 TiB".
 proc human_into
     frame
     cmp rsi, 1024
@@ -569,7 +520,6 @@ proc human_into
     cvtsi2sd xmm0, rsi
     test rsi, rsi
     jns .loop_start
-    ; Above 2^63: halve, convert, double.
     mov rax, rsi
     shr rax, 1
     cvtsi2sd xmm0, rax
@@ -601,7 +551,6 @@ proc human_into
 .units: db "KiB", 0, "MiB", 0, "GiB", 0, "TiB", 0
 endproc
 
-; duration_into(text, seconds) -> length. "45s", "6m 15s", "2h 05m".
 proc duration_into
     frame
     mov rax, rsi
@@ -643,8 +592,6 @@ proc duration_into
 .hm: db "%luh %02lum", 0
 endproc
 
-; date_into(text, unix time) -> length. "2026-11-18" (UTC).
-; Howard Hinnant's civil_from_days, with days counted from 0000-03-01.
 proc date_into
     frame rbx, r12, r13, r14
     mov rbx, rdi
@@ -652,13 +599,12 @@ proc date_into
     xor edx, edx
     mov ecx, 86400
     div rcx
-    add rax, 719468                 ; days
+    add rax, 719468
     xor edx, edx
     mov ecx, 146097
     div rcx
-    mov r12, rax                    ; era
-    mov r13, rdx                    ; day of era
-    ; year of era = (doe - doe/1460 + doe/36524 - doe/146096) / 365
+    mov r12, rax
+    mov r13, rdx
     mov rax, r13
     xor edx, edx
     mov ecx, 1460
@@ -679,8 +625,7 @@ proc date_into
     xor edx, edx
     mov ecx, 365
     div rcx
-    mov r14, rax                    ; year of era
-    ; day of year = doe - (365*yoe + yoe/4 - yoe/100)
+    mov r14, rax
     imul r8, r14, 365
     mov rax, r14
     shr rax, 2
@@ -690,28 +635,26 @@ proc date_into
     mov ecx, 100
     div rcx
     sub r8, rax
-    sub r13, r8                     ; day of year
-    ; month from March = (5*doy + 2) / 153
+    sub r13, r8
     lea rax, [r13+r13*4+2]
     xor edx, edx
     mov ecx, 153
     div rcx
-    mov r9, rax                     ; month from March
-    ; day = doy - (153*mp + 2)/5 + 1
+    mov r9, rax
     imul rax, r9, 153
     add rax, 2
     xor edx, edx
     mov ecx, 5
     div rcx
     sub r13, rax
-    inc r13                         ; day
+    inc r13
     lea r8, [r9+3]
     cmp r9, 10
     jb .month
     lea r8, [r9-9]
 .month:
     imul rcx, r12, 400
-    add rcx, r14                    ; year
+    add rcx, r14
     cmp r8, 2
     ja .print
     inc rcx
@@ -727,11 +670,6 @@ proc date_into
 .fmt: db "%lu-%02lu-%02lu", 0
 endproc
 
-; ---------------------------------------------------------------------------
-; Errors
-
-; err_make(cause, format, ...) -> a new Err saying `format`, caused by
-; `cause`, which may be null.
 proc err_make
     va_enter 2
     lvar .buf, Buf_size
@@ -753,8 +691,6 @@ proc err_make
     done
 endproc
 
-; err_io(errno) -> an Err for an operating system error, worded as Rust
-; words them: "No such file or directory (os error 2)".
 proc err_io
     lvar .text, 256
     frame rbx
@@ -766,7 +702,6 @@ proc err_io
     done
 endproc
 
-; err_errno() -> err_io for the error the last library call left.
 proc err_errno
     frame
     call __errno_location wrt ..plt
@@ -775,7 +710,6 @@ proc err_errno
     done
 endproc
 
-; err_free(err): free an Err and its causes. Null is fine.
 proc err_free
     frame rbx, r12
     mov rbx, rdi
@@ -791,7 +725,6 @@ proc err_free
     done
 endproc
 
-; err_chain(buf, err): append "what went wrong: its cause: that one's cause".
 proc err_chain
     frame rbx, r12
     mov rbx, rdi
@@ -809,11 +742,6 @@ proc err_chain
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Map
-
-; map_hash(key, length) -> hash. FNV-1a, then mixed so that the low bits,
-; which pick the slot, depend on every byte.
 public map_hash
 map_hash:
     mov rax, 0xcbf29ce484222325
@@ -838,8 +766,6 @@ map_hash:
     xor rax, rdx
     ret
 
-; map_find_(map, key, length, hash) -> rax: the entry, or 0 if there is
-; none, and then rdx: the slot to put one in (0 if the map has no slots).
 proc map_find_
     lvar .tomb
     lvar .ent
@@ -896,13 +822,11 @@ proc map_find_
     done
 endproc
 
-; map_grow_(map): give the map more slots, or just clear out the slots of
-; deleted entries if those are what filled it.
 proc map_grow_
     frame rbx, r12, r13, r14, r15
     mov rbx, rdi
-    mov r12, [rbx+Map.cap]          ; old capacity
-    mov r13, [rbx+Map.ents]         ; old entries
+    mov r12, [rbx+Map.cap]
+    mov r13, [rbx+Map.ents]
     mov r14d, 16
     test r12, r12
     jz .alloc
@@ -920,7 +844,7 @@ proc map_grow_
     mov [rbx+Map.cap], r14
     mov rax, [rbx+Map.count]
     mov [rbx+Map.used], rax
-    dec r14                         ; mask
+    dec r14
     xor r15d, r15d
 .move:
     cmp r15, r12
@@ -953,7 +877,6 @@ proc map_grow_
     done
 endproc
 
-; map_get(map, key, length) -> the entry, or 0.
 proc map_get
     frame rbx, r12, r13
     mov rbx, rdi
@@ -964,10 +887,6 @@ proc map_get
     done
 endproc
 
-; map_entry(map, key, length) -> rax: the entry for the key, made if there
-; was none; rdx: 1 if it was made just now. A new entry has the value 0
-; and points at the caller's key, which has to outlive it and may not be
-; null.
 proc map_entry
     lvar .hash
     frame rbx, r12, r13
@@ -1006,8 +925,6 @@ proc map_entry
     done
 endproc
 
-; map_del(map, key, length) -> rax: 1 if there was an entry, now gone;
-; rdx: its value.
 proc map_del
     frame rbx, r12, r13
     mov rbx, rdi
@@ -1025,8 +942,6 @@ proc map_del
     done
 endproc
 
-; map_iter(map, position) -> the next entry, or 0 after the last. Start
-; with the 8 bytes at `position` set to 0.
 public map_iter
 map_iter:
     mov rcx, [rsi]
@@ -1046,7 +961,6 @@ map_iter:
     xor eax, eax
     ret
 
-; map_free(map): free the slots; the map is empty and usable again.
 proc map_free
     frame rbx
     mov rbx, rdi
@@ -1059,12 +973,8 @@ proc map_free
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Arena
-
 ARENA_BLOCK equ 1 << 16
 
-; arena_alloc(arena, bytes) -> memory aligned to 8, not cleared.
 proc arena_alloc
     frame rbx, r12
     mov rbx, rdi
@@ -1094,7 +1004,6 @@ proc arena_alloc
     mov [rbx+Arena.cur], rcx
     done
 .own:
-    ; A big piece gets a block of its own, behind the one in use.
     lea rdi, [r12+16]
     call malloc wrt ..plt
     test rax, rax
@@ -1114,7 +1023,6 @@ proc arena_alloc
     done
 endproc
 
-; arena_zalloc(arena, bytes) -> memory aligned to 8, all 0.
 proc arena_zalloc
     frame rbx
     mov rbx, rsi
@@ -1123,7 +1031,6 @@ proc arena_zalloc
     done
 endproc
 
-; arena_dup(arena, bytes, count) -> a copy with a 0 after it.
 proc arena_dup
     frame rbx, r12
     mov rbx, rsi
@@ -1135,7 +1042,6 @@ proc arena_dup
     done
 endproc
 
-; arena_free(arena): free everything it handed out.
 proc arena_free
     frame rbx, r12
     mov r12, rdi
@@ -1155,10 +1061,6 @@ proc arena_free
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Files
-
-; file_read_all(path, buf) -> Err or 0. Appends the whole file to buf.
 proc file_read_all
     frame rbx, r12, r13
     mov r12, rsi
@@ -1195,7 +1097,6 @@ proc file_read_all
     done
 endproc
 
-; fd_write_all(fd, bytes, count) -> 0 or the errno.
 proc fd_write_all
     frame rbx, r12, r13
     mov ebx, edi
@@ -1213,7 +1114,7 @@ proc fd_write_all
 .failed:
     call __errno_location wrt ..plt
     mov eax, [rax]
-    cmp eax, 4                      ; EINTR
+    cmp eax, EINTR
     je .more
     done
 .ok:
@@ -1221,7 +1122,6 @@ proc fd_write_all
     done
 endproc
 
-; file_write_all(path, bytes, count) -> Err or 0. Replaces the file.
 proc file_write_all
     frame rbx, r12, r13
     mov r12, rsi
@@ -1245,8 +1145,6 @@ proc file_write_all
     done
 endproc
 
-; pread_exact(fd, memory, count, offset) -> 0, the errno, or -1 if the
-; file ends first.
 proc pread_exact
     frame rbx, r12, r13, r14
     mov ebx, edi
@@ -1267,7 +1165,7 @@ proc pread_exact
 .failed:
     call __errno_location wrt ..plt
     mov eax, [rax]
-    cmp eax, 4
+    cmp eax, EINTR
     je .more
     done
 .short:
@@ -1278,7 +1176,6 @@ proc pread_exact
     done
 endproc
 
-; pwrite_all(fd, bytes, count, offset) -> 0 or the errno.
 proc pwrite_all
     frame rbx, r12, r13, r14
     mov ebx, edi
@@ -1298,7 +1195,7 @@ proc pwrite_all
 .failed:
     call __errno_location wrt ..plt
     mov eax, [rax]
-    cmp eax, 4
+    cmp eax, EINTR
     je .more
     done
 .ok:
@@ -1306,7 +1203,6 @@ proc pwrite_all
     done
 endproc
 
-; mkdir_p(path) -> 0 or the errno. Makes the folder and those above it.
 proc mkdir_p
     lvar .stat, STAT_SIZE
     frame rbx, r12, r13
@@ -1355,10 +1251,6 @@ proc mkdir_p
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Threads
-
-; task_spawn(function, argument) -> a Task running function(argument).
 proc task_spawn
     frame rbx, r12, r13
     mov r12, rdi
@@ -1390,13 +1282,11 @@ proc task_run_
     done
 endproc
 
-; task_finished(task) -> whether its function has returned.
 public task_finished
 task_finished:
     mov rax, [rdi+Task.done]
     ret
 
-; task_join(task) -> what its function returned. Frees the Task.
 proc task_join
     frame rbx, r12
     mov rbx, rdi
@@ -1407,8 +1297,6 @@ proc task_join
     done
 endproc
 
-; threads_run(count, function, argument): call function(argument, index)
-; on `count` threads, index 0 to count-1, and return when all have.
 proc threads_run
     frame rbx, r12, r13, r14, r15
     mov rbx, rdi
@@ -1431,7 +1319,6 @@ proc threads_run
     ccall pthread_create, rax, 0, &threads_run_one_, rax
     test eax, eax
     jz .next
-    ; No thread to be had: do its share here.
     mov rax, r15
     shl rax, 5
     mov qword [r14+rax], 0
@@ -1468,20 +1355,15 @@ proc threads_run_one_
     done
 endproc
 
-; cpu_count() -> how many processors there are to use, at least 1.
 proc cpu_count
     frame
-    ccall sysconf, 84               ; _SC_NPROCESSORS_ONLN
+    ccall sysconf, _SC_NPROCESSORS_ONLN
     mov ecx, 1
     cmp rax, 1
     cmovl rax, rcx
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The clock
-
-; now_ns() -> nanoseconds on a clock that only runs forwards.
 proc now_ns
     lvar .ts, 16
     frame
@@ -1491,7 +1373,6 @@ proc now_ns
     done
 endproc
 
-; now_ms() -> milliseconds on the same clock.
 proc now_ms
     frame
     call now_ns
@@ -1501,7 +1382,6 @@ proc now_ms
     done
 endproc
 
-; sleep_ms(milliseconds)
 proc sleep_ms
     lvar .ts, 16
     frame
@@ -1516,11 +1396,6 @@ proc sleep_ms
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Odds and ends
-
-; parse_u64(text, length, &value) -> 1 if the text is a decimal number that
-; fits, as Rust's str::parse takes it: digits, with at most a + before them.
 public parse_u64
 parse_u64:
     test rsi, rsi
@@ -1556,8 +1431,6 @@ parse_u64:
     xor eax, eax
     ret
 
-; parse_u32(text, length, &value) -> 1 if the text is a number below 2^32.
-; The value is stored as 8 bytes.
 proc parse_u32
     frame rbx
     mov rbx, rdx
@@ -1572,7 +1445,6 @@ proc parse_u32
     done
 endproc
 
-; sort_u64(values, count): ascending, unsigned.
 proc sort_u64
     frame
     ccall qsort, rdi, rsi, 8, &.compare
@@ -1588,7 +1460,6 @@ proc sort_u64
     ret
 endproc
 
-; sort_strs(strings, count): an array of C strings into byte order.
 proc sort_strs
     frame
     ccall qsort, rdi, rsi, 8, &.compare
@@ -1599,7 +1470,6 @@ proc sort_strs
     jmp strcmp wrt ..plt
 endproc
 
-; lower_ascii(text): change A-Z to a-z in place, up to the 0.
 public lower_ascii
 lower_ascii:
     movzx eax, byte [rdi]

@@ -1,24 +1,10 @@
-; download.asm - the download engine. Every chunk is written straight into
-; its file at its offset, so resuming needs no state: a run first checks
-; which chunks are already on disk with the right SHA-1, then copies into
-; place the chunks that an older version has somewhere else, then fetches
-; the rest.
-;
-; This file has what a run starts with: the servers, where each file goes,
-; what is on disk already. download_moved.asm finds and copies what an older
-; version has elsewhere, and download_fetch.asm fetches the rest.
-
 %define MODULE_DOWNLOAD
 %include "download.inc"
 
 section .data
     align 8
-; Pause before the second round of retries; it doubles for the third.
 global download_retry_delay_ms:data hidden
 download_retry_delay_ms:    dq 4000
-; A server that takes longer than this to connect, or then goes this long
-; without sending a byte, is given up on and the next one tried. Without it
-; a hung connection held up the run, and a pause, for two minutes.
 global download_stall_ms:data hidden
 download_stall_ms:          dq 10000
 
@@ -31,8 +17,6 @@ billion:        dq 1000000000.0
 
 section .text
 
-; seconds_since_(ns) -> the time since now_ns() gave `ns`, in seconds, as
-; the bits of a double: what %f takes.
 proc seconds_since_
     frame rbx
     mov rbx, rdi
@@ -44,7 +28,6 @@ proc seconds_since_
     done
 endproc
 
-; depot_ids_fmt(buf, package): append the depots' IDs as "[1, 2, 3]".
 proc depot_ids_fmt
     frame rbx, r12, r13
     mov rbx, rdi
@@ -69,11 +52,6 @@ proc depot_ids_fmt
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; What a package holds, and the servers that have it
-
-; describe(package, lines): a line for the app, if the package names it, and
-; one per depot, appended to the Buf `lines` as C strings to free().
 proc describe
     lvar .line, Buf_size
     frame rbx, r12, r13, r14
@@ -123,9 +101,6 @@ proc describe
     done
 endproc
 
-; download_agent() -> an Http that gives up on a server which takes longer
-; than the stall time to connect or then sends nothing for that long, and on
-; any request after two minutes.
 proc download_agent
     frame
     mov rdi, [download_stall_ms]
@@ -139,9 +114,6 @@ proc download_agent
     done
 endproc
 
-; parse_servers(json, length, urls) -> Err. Append to the Buf `urls` the
-; servers of Steam's answer that anyone may use over HTTPS, as "https://host"
-; strings to free(): at most eight, each once.
 proc parse_servers
     lvar .arena, Arena_size
     lvar .url, Buf_size
@@ -177,7 +149,6 @@ proc parse_servers
     ccall json_at, r12, r14
     mov r15, rax
     inc r14
-    ; A server kept for certain apps is not for everyone.
     ccall json_get, r15, "allowed_app_ids"
     mov [rbp+.value], rax
     ccall json_type, rax
@@ -229,7 +200,6 @@ proc parse_servers
 .have_host:
     mov qword [rbp+.url+Buf.len], 0
     ccall buf_fmt, &rbp+.url, "https://%s", rax
-    ; Each server once.
     mov r15, [rbp+.start]
 .seen:
     cmp r15, [rbx+Buf.len]
@@ -264,8 +234,6 @@ proc parse_servers
     done
 endproc
 
-; content_servers_(http, urls) -> Err. Ask Steam's public directory for
-; content servers; no login is needed.
 proc content_servers_
     lvar .body, Buf_size
     lvar .text, Buf_size
@@ -333,11 +301,6 @@ proc content_servers_
 .other: db 0
 endproc
 
-; ---------------------------------------------------------------------------
-; Where each file goes
-
-; same_content_(entry, entry) -> whether two files hold the same bytes: the
-; same size, and the same chunks at the same offsets.
 section .text
 same_content_:
     mov rax, [rdi+Entry.size]
@@ -377,10 +340,6 @@ same_content_:
     xor eax, eax
     ret
 
-; plan_(package, output, plan) -> Err. Where every entry of `package` goes:
-; the folders, then the files. Refuses unsafe paths and two different files
-; at one path, and touches nothing on disk. The Plan is to be freed with
-; plan_free_ whether or not this fails.
 proc plan_
     lvar .path, Buf_size
     lvar .seen, Map_size
@@ -424,9 +383,6 @@ proc plan_
     ccall buf_push8, &rbx+Plan.folders, rax
     jmp .each_entry
 .file:
-    ; Depots may share folders, and files that are the same in each, as
-    ; Team Fortress 2's do; but two different files at one path would
-    ; corrupt each other.
     ccall map_entry, &rbp+.seen, [rcx+Entry.name], [rcx+Entry.namelen]
     test rdx, rdx
     jz .seen_before
@@ -450,7 +406,6 @@ proc plan_
     mov [rax+Target.depot], rcx
     jmp .each_entry
 .seen_before:
-    ; The path now counts as this depot's, whatever comes of it.
     mov rax, [rax+MAP_VAL]
     mov r8, [rax]
     mov rdi, [rax+8]
@@ -464,7 +419,7 @@ proc plan_
     je .twice
     call same_content_
     test eax, eax
-    jnz .each_entry                      ; the first depot's target writes it
+    jnz .each_entry
     mov rax, [rbp+.depot]
     mov eax, [rax+Depot.id]
     mov rcx, [rbp+.entry]
@@ -485,7 +440,6 @@ proc plan_
     done
 endproc
 
-; plan_free_(plan)
 proc plan_free_
     frame rbx
     mov rbx, rdi
@@ -495,14 +449,12 @@ proc plan_free_
     done
 endproc
 
-; create_folder_(path) -> Err. Make the folder and those above it.
 proc create_folder_
     lvar .stat, STAT_SIZE
     frame rbx, r12
     mov rbx, rdi
     cmp byte [rbx], 0
     je .ok
-    ; Nearly always it is there already, or only it is missing.
     ccall mkdir, rbx, 0o777
     test eax, eax
     jz .ok
@@ -533,10 +485,6 @@ proc create_folder_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; OnDisk
-
-; ondisk_new_() -> an empty OnDisk with one owner.
 proc ondisk_new_
     frame
     ccall calloc, 1, OnDisk_size
@@ -546,7 +494,6 @@ proc ondisk_new_
     done
 endproc
 
-; ondisk_ref(on_disk) -> on_disk, with one more owner.
 section .text
 public ondisk_ref
 ondisk_ref:
@@ -554,7 +501,6 @@ ondisk_ref:
     mov rax, rdi
     ret
 
-; ondisk_release(on_disk): one owner fewer; the last frees it. Null is fine.
 proc ondisk_release
     frame rbx
     mov rbx, rdi
@@ -573,8 +519,6 @@ proc ondisk_release
     done
 endproc
 
-; ondisk_intern_(on_disk, path) -> the OnDisk's own copy of the path, the
-; same one every time.
 proc ondisk_intern_
     lvar .slot
     frame rbx, r12, r13
@@ -595,7 +539,6 @@ proc ondisk_intern_
     done
 endproc
 
-; ondisk_found_(on_disk, path, length) -> what was found of that file, or 0.
 proc ondisk_found_
     frame
     add rdi, OnDisk.files
@@ -607,8 +550,6 @@ proc ondisk_found_
     done
 endproc
 
-; ondisk_good_(found, chunk) -> 1 if that chunk of the file is in place.
-; `found` may be 0, for a file that is not there.
 section .text
 public ondisk_good_
 ondisk_good_:
@@ -621,8 +562,6 @@ ondisk_good_:
 .end:
     ret
 
-; ondisk_blank_(on_disk, target) -> a Found for the target with no length,
-; no time and no chunk in place, put in the OnDisk in place of any before.
 proc ondisk_blank_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -645,7 +584,6 @@ proc ondisk_blank_
     done
 endproc
 
-; ondisk_add_(on_disk, target, chunk): mark a chunk as written and correct.
 proc ondisk_add_
     frame rbx, r12, r13
     mov rbx, rdi
@@ -663,8 +601,6 @@ proc ondisk_add_
     done
 endproc
 
-; ondisk_restat_(on_disk, target) -> Err. Record the file's length and
-; modification time as they are now, if the OnDisk knows the file.
 proc ondisk_restat_
     lvar .stat, STAT_SIZE
     frame rbx, r12
@@ -681,7 +617,7 @@ proc ondisk_restat_
     mov qword [rbx+Found.has_mtime], 1
     mov rax, [rbp+.stat+ST_MTIME]
     mov [rbx+Found.mtime], rax
-    mov rax, [rbp+.stat+ST_MTIME+8]
+    mov rax, [rbp+.stat+ST_MTIME_NSEC]
     mov [rbx+Found.mtime+8], rax
     xor eax, eax
 .end:
@@ -691,7 +627,6 @@ proc ondisk_restat_
     done
 endproc
 
-; ondisk_else_(on_disk, sha) -> where that chunk was seen out of place, or 0.
 proc ondisk_else_
     frame
     add rdi, OnDisk.elsewhere
@@ -704,8 +639,6 @@ proc ondisk_else_
     done
 endproc
 
-; ondisk_set_else_(on_disk, sha, path, offset): note that the chunk is in
-; that file at that offset, in place of whatever was noted before.
 proc ondisk_set_else_
     lvar .slot
     frame rbx, r12, r13, r14, r15
@@ -734,9 +667,6 @@ proc ondisk_set_else_
     done
 endproc
 
-; ondisk_copy_(on_disk, previous): take over what an earlier check learnt
-; of content that is out of place: where it is, which files were searched,
-; and for what.
 proc ondisk_copy_
     lvar .at
     frame rbx, r12
@@ -771,7 +701,6 @@ proc ondisk_copy_
     done
 endproc
 
-; ondisk_searched_add_(on_disk, path): note that the file has been searched.
 proc ondisk_searched_add_
     frame rbx, r12
     mov rbx, rdi
@@ -782,7 +711,6 @@ proc ondisk_searched_add_
     done
 endproc
 
-; ondisk_searched_(on_disk, path, length) -> 1 if the file has been searched.
 proc ondisk_searched_
     frame
     add rdi, OnDisk.searched
@@ -793,8 +721,6 @@ proc ondisk_searched_
     done
 endproc
 
-; ondisk_sought_add_(on_disk, sha, sum): note that the searched files were
-; searched for this chunk.
 proc ondisk_sought_add_
     lvar .slot
     frame rbx, r12, r13
@@ -813,26 +739,17 @@ proc ondisk_sought_add_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; What is already downloaded
-
-; What the threads of one check share.
 struc Check
     .targets:   resq 1
-    .queue:     resq 1              ; the (target, chunk) pairs to read, 16 bytes each
+    .queue:     resq 1
     .nqueue:    resq 1
-    .next:      resq 1              ; the next pair nobody has taken
+    .next:      resq 1
     .progress:  resq 1
-    .err:       resq 1              ; the first error, which ends the check
+    .err:       resq 1
     .mutex:     resb MUTEX_SIZE
-    .matched:   resb Buf_size       ; the pairs whose content was right
+    .matched:   resb Buf_size
 endstruc
 
-; check_files_(targets, count, previous, progress, &on_disk) -> Err. Read
-; every chunk that the files on disk are long enough to hold, and note those
-; with the right SHA-1, adding their size to progress.done. Files unchanged
-; since `previous` was made (which may be 0) are not read again. `on_disk`
-; is set to the new OnDisk, or to 0 if progress.stop cut the check short.
 proc check_files_
     lvar .ctx, Check_size
     lvar .queue, Buf_size
@@ -879,7 +796,7 @@ proc check_files_
     call __errno_location wrt ..plt
     mov edi, [rax]
     cmp edi, ENOENT
-    je .next_target                 ; not downloaded yet
+    je .next_target
     call err_io
     mov rcx, [rbp+.target]
     ccall err_make, rax, "could not read %s", [rcx+Target.path]
@@ -912,10 +829,9 @@ proc check_files_
     mov rsi, [rbp+.stat+ST_MTIME]
     cmp rsi, [rax+Found.mtime]
     jne .changed
-    mov rsi, [rbp+.stat+ST_MTIME+8]
+    mov rsi, [rbp+.stat+ST_MTIME_NSEC]
     cmp rsi, [rax+Found.mtime+8]
     jne .changed
-    ; Unchanged since the last check: what that found still holds.
     inc qword [rbp+.reused]
     mov [rbp+.old], rax
     mov rdx, [rcx+Target.entry]
@@ -964,12 +880,10 @@ proc check_files_
     mov qword [rax+Found.has_mtime], 1
     mov rcx, [rbp+.stat+ST_MTIME]
     mov [rax+Found.mtime], rcx
-    mov rcx, [rbp+.stat+ST_MTIME+8]
+    mov rcx, [rbp+.stat+ST_MTIME_NSEC]
     mov [rax+Found.mtime+8], rcx
-    ; It changed, so it may hold other content now.
     mov rcx, [rbp+.target]
     ccall map_del, &rbx+OnDisk.searched, [rcx+Target.path], [rcx+Target.pathlen]
-    ; Read the chunks the file is long enough to hold.
     mov qword [rbp+.old], 0
 .queue_chunk:
     mov rcx, [rbp+.target]
@@ -996,7 +910,6 @@ proc check_files_
     jmp .each_target
 
 .read:
-    ; Disks are slow with many readers at once, so use a few threads.
     call cpu_count
     mov ecx, 8
     cmp rax, rcx
@@ -1062,7 +975,6 @@ proc check_files_
     done
 endproc
 
-; One thread of a check: take pairs from the queue until none are left.
 proc check_worker_
     lvar .data, Buf_size
     lvar .digest, 24
@@ -1071,8 +983,8 @@ proc check_worker_
     frame rbx, r12, r13, r14, r15
     mov rbx, rdi
     zero3 rbp+.data
-    mov r14, -1                     ; the target whose file is open
-    mov r15d, -1                    ; and the file
+    mov r14, -1
+    mov r15d, -1
 .next:
     mov rax, [rbx+Check.progress]
     cmp dword [rax+Progress.stop], 0
@@ -1091,11 +1003,11 @@ proc check_worker_
     mov [rbp+.c], rdx
     mov r12, rcx
     shl r12, TARGET_SHIFT
-    add r12, [rbx+Check.targets]    ; the target
+    add r12, [rbx+Check.targets]
     mov r13, [r12+Target.entry]
     imul rdx, rdx, Chunk_size
     mov r13, [r13+Entry.chunks]
-    add r13, rdx                    ; the chunk
+    add r13, rdx
     cmp rcx, r14
     je .opened
     test r15d, r15d
@@ -1159,12 +1071,6 @@ proc check_worker_
     done
 endproc
 
-; download_check(package, output, previous, progress, &on_disk) -> Err. Find
-; which chunks of `package` are already in `output` and add their size to
-; progress.done, and the size of those that are there but out of place to
-; progress.elsewhere, without writing anything. Files unchanged since
-; `previous` was made are not read again. `on_disk` is set to 0 if
-; progress.stop cut the check short.
 proc download_check
     lvar .plan, Plan_size
     lvar .stale, Buf_size
@@ -1186,8 +1092,7 @@ proc download_check
     jnz .out_err
     mov r15, [rbp+.plan+Plan.targets+Buf.ptr]
     mov rbx, [rbp+.plan+Plan.targets+Buf.len]
-    shr rbx, TARGET_SHIFT           ; how many targets
-    ; The size of it all.
+    shr rbx, TARGET_SHIFT
     xor eax, eax
     xor ecx, ecx
 .size:
@@ -1212,7 +1117,7 @@ proc download_check
     test rax, rax
     jnz .out_err
     cmp qword [rbp+.on_disk], 0
-    je .out_err                     ; stopped; rax is 0
+    je .out_err
     ccall installed_leftovers, r13, r12, &rbp+.stale
     mov rcx, [rbp+.stale+Buf.len]
     shr rcx, 3
@@ -1236,7 +1141,6 @@ proc download_check
     done
 endproc
 
-; strings_free(buf): free the C strings a Buf holds, and the Buf.
 proc strings_free
     frame rbx, r12
     mov rbx, rdi
@@ -1253,9 +1157,6 @@ proc strings_free
     done
 endproc
 
-; download_run(package, output, jobs, previous, progress, &summary) -> Err.
-; Download all depots of `package` into `output`. `previous` is an earlier
-; check of the same folder, or 0, which spares reading unchanged files again.
 proc download_run
     lvar .lines, Buf_size
     lvar .servers, Buf_size
@@ -1336,17 +1237,8 @@ proc download_run
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Download speed and time left, averaged over the last few seconds
-
-; How far back the speed and time-left estimates look.
 METER_WINDOW equ 10 * 1000000000
 
-; meter_update(meter, progress, now, &rates): record the counters at `now`
-; (as now_ns gives it) and estimate from the last few seconds. Time left is
-; the content still to go at the rate content is being downloaded, so chunks
-; found on disk do not distort it. A Meter starts as zeros, and its Buf is
-; the caller's to free.
 proc meter_update
     lvar .received
     lvar .fetched
@@ -1394,10 +1286,9 @@ proc meter_update
     xor eax, eax
 .seconds:
     cvtsi2sd xmm2, rax
-    divsd xmm2, [billion]           ; the seconds the samples span
+    divsd xmm2, [billion]
     ucomisd xmm2, [.one]
     jb .end
-    ; The network's speed.
     xor ecx, ecx
     mov rax, [rbp+.received]
     sub rax, [rdi+8]
@@ -1406,7 +1297,6 @@ proc meter_update
     divsd xmm0, xmm2
     movsd [r14+Rates.speed], xmm0
     mov dword [r14+Rates.has_speed], 1
-    ; What is left, at the rate content is fetched.
     mov rax, [rbp+.fetched]
     sub rax, [rdi+16]
     cmovb rax, rcx
@@ -1432,7 +1322,6 @@ proc meter_update
 .one:   dq 1.0
 endproc
 
-; rates_speed_text(rates, text): "48.2 MiB/s", or "--" for the first second.
 proc rates_speed_text
     frame rbx
     mov rbx, rsi
@@ -1448,8 +1337,6 @@ proc rates_speed_text
     done
 endproc
 
-; rates_left_text(rates, text): "6m 15s", or "--" while nothing is being
-; downloaded.
 proc rates_left_text
     frame rbx
     mov rbx, rsi

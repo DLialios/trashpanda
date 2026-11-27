@@ -1,32 +1,3 @@
-; macros.inc - the conventions every source file shares.
-;
-; Calling convention: System V AMD64 throughout, so libc and the other
-; libraries are called the same way as the program's own procedures.
-; rbx, rbp, r12-r15 survive calls; everything else does not.
-;
-; A procedure is written as
-;
-;       proc name
-;           lvar .count             ; an 8-byte local, at [rbp+.count]
-;           lvar .path, 4096        ; a buffer, at [rbp+.path]
-;           frame rbx, r12          ; prologue; saves these registers
-;           ...
-;           done                    ; epilogue and ret; may appear many times
-;       endproc
-;
-; and called as
-;
-;       ccall name, rbx, [rbp+.count], "a string", &rbp+.path
-;
-; A function of a shared library is declared with `cextern`, so that the
-; call goes through the procedure linkage table, as a position-independent
-; program needs. A call of one written by hand needs `wrt ..plt`.
-;
-; Arguments go to rdi, rsi, rdx, rcx, r8, r9 in order, then to the stack. A
-; string in double quotes or backquotes is put in .rodata and its address
-; passed; one in single quotes is a character; `&x` passes the address of [x]. An argument may not be an argument register that an
-; earlier argument has already filled, nor r11, which carries stack arguments.
-
 %ifndef MACROS_INC
 %define MACROS_INC
 
@@ -45,10 +16,6 @@ default rel
 %1:
 %endmacro
 
-; public name: a procedure written without `proc`. Like those, it goes in
-; .text whatever section the lines before it were in, and is hidden from
-; the shared libraries, so that one of them with a function of the same
-; name still calls its own.
 %macro public 1
     section .text
     global %1:function hidden
@@ -58,14 +25,11 @@ default rel
     %pop
 %endmacro
 
-; lvar name [, bytes]: a local variable below rbp.
 %macro lvar 1-2 8
     %assign %$loff %$loff + ((%2 + 7) / 8) * 8
     %1 equ -%$loff
 %endmacro
 
-; frame [registers]: set up rbp, make room for the locals, save registers,
-; and leave rsp aligned for calls.
 %macro frame 0-*
     push rbp
     mov rbp, rsp
@@ -105,10 +69,6 @@ default rel
     %endif
 %endmacro
 
-; va_enter n: for a procedure with n fixed arguments followed by any number
-; of 8-byte arguments. Put it straight after `proc`; after `frame`, the
-; variable arguments are an array at [rbp+16]. Floating-point values are
-; passed as their bits.
 %macro va_enter 1
     pop rax
     %if %1 < 6
@@ -131,7 +91,6 @@ default rel
     %assign %$bias (8 * (6 - %1)) % 16
 %endmacro
 
-; lstr reg, "text": the address of a NUL-terminated string constant.
 %macro lstr 2+
     [section .rodata]
 %%s: db %2, 0
@@ -139,8 +98,6 @@ default rel
     lea %1, [%%s]
 %endmacro
 
-; A string of one character in single quotes is that character; any other
-; string is put in .rodata.
 %macro isliteral_ 1
     %assign %$$literal 0
     %ifstr %1
@@ -180,16 +137,18 @@ default rel
     %push arg
     isliteral_ %1
     %if %$$literal
-        lstr r11, %1
-        push r11
+        push rax
+        lstr rax, %1
+        xchg rax, [rsp]
     %else
         %defstr %%s %1
         %substr %%c %%s 1
         %ifidn %%c, '&'
             %substr %%r %%s 2,-1
             %deftok %%t %%r
-            lea r11, [%%t]
-            push r11
+            push rax
+            lea rax, [%%t]
+            xchg rax, [rsp]
         %elifidn %%c, '['
             push qword %1
         %else
@@ -199,7 +158,6 @@ default rel
     %pop
 %endmacro
 
-; ccall_ variadic?, function, arguments...
 %macro ccall_ 2-*
     %assign %%va %1
     %define %%fn %2
@@ -300,7 +258,6 @@ default rel
     ccall_ 1, %{1:-1}
 %endmacro
 
-; cextern names: functions of shared libraries.
 %macro cextern 1-*
     %rep %0
         extern %1
@@ -309,13 +266,10 @@ default rel
     %endrep
 %endmacro
 
-; rodata / data / bss: switch section.
 %macro rodata 0
     section .rodata
 %endmacro
 
-; A table of addresses, which a position-independent program has to keep
-; where the loader can fix it up.
 %macro reltable 0
     section .data.rel.ro progbits alloc noexec write align=8
 %endmacro

@@ -1,20 +1,14 @@
-; gui_package.asm - what the window shows of the package last read: the
-; app's name and build, and under them each kind of tag the depots have, as
-; tiles or as a list. Changing one chooses the depots again by Steam's rule.
-
 %define MODULE_GUI
 %define GUI_PART_PACKAGE
 %include "gui.inc"
 
-; Where the kinds are being drawn: each adds itself at `cy` and moves it on.
 struc Spot
     .x:         resq 1
     .w:         resq 1
     .cy:        resq 1
-    .fill:      resq 1              ; for the last list: the height left of it; below 0 for none
+    .fill:      resq 1
 endstruc
 
-; One of the things on the package's heading line.
 struc Item
     .on:        resq 1
     .w:         resq 1
@@ -29,13 +23,6 @@ pk:     resb Spot_size
 
 section .text
 
-; ---------------------------------------------------------------------------
-; Which kinds, and how
-
-; gui_arranged(&offer, kinds buf): append a Kind for each kind of tag shown,
-; with how it is drawn: tiles for a short choice, a list for a long one and
-; for DLC. Every tile kind comes first, in the order of offer_selectors,
-; then every list, DLC last.
 proc gui_arranged
     lvar .sels, Buf_size
     lvar .kind, Kind_size
@@ -46,7 +33,7 @@ proc gui_arranged
     ccall offer_selectors, rbx, &rbp+.sels
     mov r13, [rbp+.sels+Buf.len]
     shr r13, 4
-    xor r15d, r15d                  ; first the tiles, then the lists
+    xor r15d, r15d
 .pass:
     xor r14d, r14d
 .next:
@@ -79,8 +66,6 @@ proc gui_arranged
     done
 endproc
 
-; gui_picker_search(&selector) -> the Search for that kind: what its list
-; is searched for. Made, empty, if there is none yet.
 proc gui_picker_search
     frame rbx, r12, r13
     mov rbx, rdi
@@ -108,7 +93,6 @@ proc gui_picker_search
     done
 endproc
 
-; sel_id_(&selector) -> an id for the kind, to make its widgets' ids from.
 proc sel_id_
     frame rbx
     mov rbx, rdi
@@ -123,12 +107,6 @@ proc sel_id_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Headings
-
-; heading_(label, note or 0, &texts): lay out the heading over a kind of
-; tag: its label in capitals, and a weak note. texts gets the two Texts,
-; the second 0 without a note.
 proc heading_
     frame rbx, r12, r13
     mov r12, rsi
@@ -157,8 +135,6 @@ proc heading_
     done
 endproc
 
-; heading_draw_(&texts; xmm0: the row's height): draw them at the place,
-; the label at its left, the note after it, both in the middle of the row.
 proc heading_draw_
     lvar .rowh
     lvar .x
@@ -180,11 +156,6 @@ proc heading_draw_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Tiles
-
-; tile_(id, text, chosen, &rect) -> UI_* bits. One value as a tile: lit
-; with the accent colour when it is the one chosen.
 proc tile_
     lvar .bits
     lvar .fill
@@ -236,7 +207,6 @@ proc tile_
     ccall ui_fill_rect, r14, [rbp+.fill]
     fargs 8.0, [rbp+.width]
     ccall ui_stroke_rect, r14, [rbp+.stroke], UI_STROKE_INSIDE
-    ; The words, cut short if the tile is too narrow for them.
     fcalc [rbp+.x], [r14+Rect.w], sub, 24.0, max, 1.0
     mov esi, UI_FONT_REGULAR | UI_TEXT_TRUNCATE
     mov edx, [ui_vis_inactive+WidgetVisuals.fg_stroke]
@@ -256,8 +226,6 @@ proc tile_
     done
 endproc
 
-; tiles_(&selector) -> 1 if one was chosen. A kind's values as tiles, up to
-; four a line and all as wide.
 proc tiles_
     lvar .texts, 16
     lvar .values, Buf_size
@@ -283,8 +251,7 @@ proc tiles_
     xor edx, edx
     mov ecx, Value_size
     div rcx
-    mov r12, rax                    ; how many
-    ; As wide as the room allows, for up to four across.
+    mov r12, rax
     mov rax, r12
     mov ecx, 4
     cmp rax, rcx
@@ -339,7 +306,6 @@ proc tiles_
     mov qword [rbp+.changed], 1
     jmp .tile
 .tiled:
-    ; Past the lines of tiles and the gaps between them.
     lea rax, [r12+3]
     shr rax, 2
     jz .spaced
@@ -356,16 +322,9 @@ proc tiles_
     rodata
     align 8
 .gap:  dq TILE_GAP
-.line: dq 60.0                      ; a tile and the gap under it
+.line: dq 60.0
 endproc
 
-; ---------------------------------------------------------------------------
-; Lists
-
-; list_row_(id, tick, on, name, size or 0, &rect) -> UI_* bits. A row of a
-; list: its mark - round for one of several, a box to tick otherwise - the
-; name, and at the right what choosing it adds. The whole row can be
-; clicked, the name too.
 proc list_row_
     lvar .bits
     lvar .size
@@ -432,8 +391,6 @@ proc list_row_
     fargs 2.0
     ccall ui_line, &rbp+.points, 3, UI_TEXT_STRONG
 .texts:
-    ; The size at the right, and the name in the room left, cut short if
-    ; it has to be.
     fcalc [rbp+.left], [rbp+.left], add, 28.0
     fcalc [rbp+.room], [rbp+.right], sub, [rbp+.left]
     cmp qword [rbp+.size], 0
@@ -457,8 +414,6 @@ proc list_row_
     done
 endproc
 
-; found_(name, wanted) -> 1 if nothing is searched for, or the name has
-; what is, whatever its case.
 proc found_
     frame rbx, r12
     mov r12, rsi
@@ -476,10 +431,6 @@ proc found_
     done
 endproc
 
-; list_(&selector) -> 1 if the choice changed. A kind's values, or the DLC,
-; as a boxed list with a row for each and what choosing it adds. A long
-; list can be searched; DLC can also all be ticked or none. The box scrolls
-; at LIST_ROWS rows, or if the place has a height to fill, at that.
 proc list_
     lvar .dlc
     lvar .count
@@ -527,7 +478,6 @@ proc list_
     ccall sel_id_, rbx
     mov [rbp+.id], rax
 
-    ; The note: "No extra" and "None" are not counted among the values.
     cmp qword [rbp+.dlc], 0
     je .note_values
     mov rax, [rbp+.count]
@@ -560,7 +510,6 @@ proc list_
     mov [rbp+.search], rax
     cmp qword [rbp+.count], 8
     jbe .head_draw
-    ; The search field's height: a line of its text and its margins.
     uitext [rbp+.t], "Search", UI_FONT_REGULAR, UI_TEXT, 14.0
     mov rax, [rbp+.t]
     fcalc [rbp+.fieldh], [rax+Text.h], add, 8.0
@@ -571,7 +520,6 @@ proc list_
     call heading_draw_
     cmp qword [rbp+.count], 8
     jbe .head_done
-    ; At the right: for DLC, None and All; then the search field.
     fcalc [rbp+.rx], [pk+Spot.x], add, [pk+Spot.w]
     cmp qword [rbp+.dlc], 0
     je .field
@@ -608,7 +556,6 @@ proc list_
 .head_done:
     fcalc [pk+Spot.cy], [pk+Spot.cy], add, [rbp+.rowh], add, UI_SPACING_Y, add, 5.0
 
-    ; What is searched for, in lower case.
     mov rax, [rbp+.search]
     ccall gui_trimmed, [rax+Search.text+Buf.ptr]
     mov r12, rax
@@ -620,15 +567,13 @@ proc list_
     ccall memcpy, rax, r12, r13
     ccall lower_ascii, [rbp+.wanted]
 
-    ; The rows: (DLC, its name) or (the index of a value, its name), for
-    ; those the search finds.
     mov rdi, [rbp+.nvalues]
     add rdi, [app+App.picker+Picker.offer+Offer.ndlc]
     shl rdi, 4
     add rdi, 16
     call ui_alloc
     mov [rbp+.listed], rax
-    xor r14d, r14d                  ; how many rows
+    xor r14d, r14d
     xor r13d, r13d
     cmp qword [rbp+.dlc], 0
     je .list_values
@@ -677,7 +622,6 @@ proc list_
 .rows_known:
     mov [rbp+.rows], r14
 
-    ; All or None: of the DLC listed.
     mov r12, [rbp+.all]
     test r12, r12
     js .box
@@ -701,8 +645,6 @@ proc list_
     jmp .all_next
 
 .box:
-    ; At least LIST_ROWS rows tall if it has the rows for it, even where
-    ; the window has less room left: then the kinds scroll as a whole.
     fcalc [rbp+.height], LIST_ROWS, mul, ROW_HEIGHT
     fcmp [pk+Spot.fill], 0.0
     jb .tall
@@ -710,10 +652,9 @@ proc list_
 .tall:
     cvtsi2sd xmm15, r14
     mulsd xmm15, [.row_h]
-    movsd [rbp+.y], xmm15            ; the height of all the rows
+    movsd [rbp+.y], xmm15
     minsd xmm15, [rbp+.height]
     movsd [rbp+.height], xmm15
-    ; The box: its edge, a margin, the rows, a margin, its edge.
     fcalc [rbp+.r+Rect.x], [pk+Spot.x]
     fcalc [rbp+.r+Rect.y], [pk+Spot.cy]
     fcalc [rbp+.r+Rect.w], [pk+Spot.w]
@@ -752,7 +693,6 @@ proc list_
     mov r12, rax
     cmp qword [rbp+.dlc], 0
     je .value_row
-    ; A DLC: ticked unless it is left out, with what ticking it adds.
     ccall choices_without_has, &app+App.picker+Picker.choices, [r14]
     xor eax, 1
     mov [rbp+.ticked], rax
@@ -772,8 +712,6 @@ proc list_
     call choices_without_remove
     jmp .row
 .value_row:
-    ; A value: one of several, with what choosing it adds, unless it is
-    ; "No extra" or "None".
     imul r15, [r14], Value_size
     add r15, [rbp+.values+Buf.ptr]
     xor eax, eax
@@ -805,13 +743,6 @@ proc list_
 .s_all:  db "All", 0
 endproc
 
-; ---------------------------------------------------------------------------
-; The package
-
-; selectors_(kinds, count, &area) -> 1 if a choice changed. Each kind of
-; tag under its heading. The kinds scroll as a whole when the window is too
-; short for them; each list scrolls in its own box, which for the last
-; takes the height left.
 proc selectors_
     lvar .r, Rect_size
     lvar .view, ScrollView_size
@@ -826,7 +757,6 @@ proc selectors_
     mov r14, rdx
     mov qword [rbp+.changed], 0
     fcalc [rbp+.room], [r14+24], sub, [r14+8], max, 0.0
-    ; The last list is the one that may grow.
     mov qword [rbp+.last], -1
     xor ecx, ecx
 .find:
@@ -840,8 +770,6 @@ proc selectors_
     inc rcx
     jmp .find
 .found:
-    ; The bar of the whole gets room of its own beside the kinds: floating
-    ; over them, as the lists' own bars do, it would cover those.
     rset rbp+.r, [r14], [r14+8], [r14+16], [rbp+.room]
     ccall ui_id, "kinds"
     ccall ui_scroll_begin, rax, &rbp+.r, UI_SCROLL_V | UI_SCROLL_SOLID, &rbp+.view
@@ -882,10 +810,6 @@ proc selectors_
     done
 endproc
 
-; gui_show_package(&area, editable, press or 0): the app's name and build,
-; and under them each kind of tag the depots have. With nothing to choose,
-; it says so and what to `press`. The area is four doubles: x, y, the
-; width, and where the room ends.
 proc gui_show_package
     lvar .area, 32
     lvar .items, 3 * Item_size
@@ -914,7 +838,6 @@ proc gui_show_package
     mov rbx, rax
     ccall memset, &rbp+.items, 0, 3 * Item_size
 
-    ; The name: from Steam's record, else the .lua file's comment, else the ID.
     xor r12d, r12d
     mov rax, [app+App.picker+Picker.record]
     test rax, rax
@@ -932,8 +855,6 @@ proc gui_show_package
     ccall ui_fmt, "App %u", rax
     mov r12, rax
 .named:
-    ; Wrapped, as a line too long for the window would push what is lined
-    ; up on the right out of it.
     uitext [rbp+.name], r12, UI_FONT_BOLD, UI_TEXT_STRONG, 28.0
     mov rax, [rbp+.name]
     fcmp [rax+Text.w], [rbp+.area+16]
@@ -968,15 +889,13 @@ proc gui_show_package
     fcalc [rbp+.items+2*Item_size+Item.h], UI_INTERACT_H
 
 .flow:
-    ; Along the line, and on to the next when one does not fit; each line
-    ; as tall as its tallest, with all standing on its foot.
     pxor xmm0, xmm0
     movsd [rbp+.rowh], xmm0
     movsd [rbp+.rowh+8], xmm0
     movsd [rbp+.rowh+16], xmm0
     fcalc [rbp+.cx], [rbp+.area]
-    xor r13d, r13d                  ; the line
-    xor r14d, r14d                  ; whether the line has something
+    xor r13d, r13d
+    xor r14d, r14d
     xor r15d, r15d
 .place:
     imul rax, r15, Item_size
@@ -1003,7 +922,6 @@ proc gui_show_package
     fcalc [rbp+.rowy], [rbp+.area+8]
     fcalc [rbp+.rowy+8], [rbp+.rowy], add, [rbp+.rowh], add, UI_SPACING_Y
     fcalc [rbp+.rowy+16], [rbp+.rowy+8], add, [rbp+.rowh+8], add, UI_SPACING_Y
-    ; Where what follows the heading begins.
     fcalc [rbp+.area+8], [rbp+.rowy+r13*8], add, [rbp+.rowh+r13*8], add, UI_SPACING_Y, add, 12.0
 
     cmp qword [rbp+.items+Item.on], 0
@@ -1056,8 +974,6 @@ proc gui_show_package
     mov r12, rax
     test r12, r12
     jnz .choose
-    ; Nothing to choose: all there is to say is what to press, in the
-    ; middle of the space left.
     cmp qword [app+App.picker+Picker.lookup], 0
     jne .end
     cmp qword [rbp+.press], 0

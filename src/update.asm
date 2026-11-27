@@ -1,25 +1,3 @@
-; update.asm - updates from the project's GitHub releases.
-;
-; A release holds a build per platform, a minisign signature for each, and
-; latest.json, which names the version and each platform's build. A
-; signature's trusted comment, `trashpanda <version> <platform>`, is signed
-; along with the build. A build is installed only if it is signed with the
-; key assembled in here, for this platform, as the version latest.json
-; offers, and that version is newer than this one. Access to the GitHub
-; account alone can hold updates back, but cannot ship one.
-;
-; The build is written next to the running program and renamed into its
-; place: the running program keeps the file it was started from, which goes
-; once it exits.
-;
-; The Rust program's Windows-only parts are not translated: there a running
-; program cannot be replaced, only renamed, so it is moved aside
-; (swap_aside, OLD) and deleted by the next start (remove_old). On Linux
-; none of that is needed, and nothing here does it.
-;
-; Minisign's formats are read here; the two primitives under them, Ed25519
-; and BLAKE2b, are OpenSSL's.
-
 %define MODULE_UPDATE
 %include "defs.inc"
 
@@ -29,35 +7,27 @@ cextern pipe2
 
 EVP_PKEY_ED25519 equ 1087
 
-; GitHub redirects <RELEASES>/latest/download/<file> to that file in the
-; newest published release.
 %define RELEASES "https://github.com/DLialios/trashpanda/releases"
-; How the name of the file a new build is written to, next to the running
-; program, starts. Each update attempt writes to a file of its own.
 %define STAGED ".trashpanda-update"
 
-; Where updates come from, and what this build is.
 struc Updater
-    .releases:  resq 1              ; without a / at the end
+    .releases:  resq 1
     .platform:  resq 1
     .current:   resb Version_size
-    .key_id:    resb 8              ; the public half of the release signing key:
-    .key:       resb 32             ;   which key it is, and the key
+    .key_id:    resb 8
+    .key:       resb 32
     .http:      resq 1
 endstruc
 
-; A signature file, taken apart.
 struc Sig
     .key_id:    resb 8
-    .sig:       resb 64             ; of the build, or of its BLAKE2b hash
-    .global:    resb 64             ; of .sig and the trusted comment
+    .sig:       resb 64
+    .global:    resb 64
     .prehashed: resq 1
-    .comment:   resq 1              ; the trusted comment, in the file's text
+    .comment:   resq 1
     .comment_len: resq 1
 endstruc
 
-; What can be wrong with a key or a signature, in the minisign-verify
-; crate's words (see minisign_words_).
 MS_ENCODING     equ 1
 MS_SIGNATURE    equ 2
 MS_LEGACY       equ 3
@@ -72,32 +42,24 @@ MS_ALGORITHM    equ 5
 %endmacro
 
 section .rodata
-; The public half of the release signing key: the text of minisign.pub.
 public_key:
     incbin "minisign.pub"
     db 0
 
 section .data
     align 8
-; Counts the files made for new builds, so that each gets a name of its own.
 staged_attempt: dq 0
 
 section .text
 
-; ---------------------------------------------------------------------------
-; Versions
-
-; version_parse(text, length, &version) -> 1 if the text is
-; major.minor.patch: three numbers, of digits only, with dots between.
-; The Version may be half filled in when it is not.
 public version_parse
 version_parse:
     lea r8, [rdi+rsi]
-    xor r9d, r9d                    ; how many parts are read
+    xor r9d, r9d
     mov esi, 10
 .part:
     xor eax, eax
-    xor r10d, r10d                  ; how many digits the part has
+    xor r10d, r10d
 .digit:
     cmp rdi, r8
     jae .part_end
@@ -136,7 +98,6 @@ version_parse:
     xor eax, eax
     ret
 
-; version_cmp(a, b) -> -1, 0 or 1: versions compare by number, part by part.
 public version_cmp
 version_cmp:
     xor ecx, ecx
@@ -157,10 +118,6 @@ version_cmp:
     mov eax, -1
     ret
 
-; ---------------------------------------------------------------------------
-; Minisign
-
-; minisign_words_(what) -> what is wrong, as the minisign-verify crate says it.
 minisign_words_:
     lea rax, [.encoding]
     cmp edi, MS_SIGNATURE
@@ -188,19 +145,15 @@ minisign_words_:
 .unsupported: db "This signature algorithm is not supported by this implementation", 0
     section .text
 
-; base64_(text, length, memory, room) -> how many bytes were decoded into
-; `memory`, or -1 if the text is not base64 of at most `room` bytes: the
-; standard alphabet, with exactly the padding its length calls for and
-; nothing after it.
 base64_:
     push rbx
     mov rbx, rcx
     lea r8, [rdi+rsi]
-    xor r9d, r9d                    ; bits not yet written out
-    xor r10d, r10d                  ; how many of them
+    xor r9d, r9d
+    xor r10d, r10d
     xor eax, eax
 .next:
-    xor r11d, r11d                  ; whether a byte that is no digit ended it
+    xor r11d, r11d
     cmp rdi, r8
     jae .ended
     movzx esi, byte [rdi]
@@ -245,7 +198,6 @@ base64_:
     inc rax
     jmp .next
 .ended:
-    ; The bits left over have to be zero, and too few for a byte.
     cmp r10d, 4
     ja .bad
     mov ecx, r10d
@@ -254,7 +206,7 @@ base64_:
     dec esi
     test r9d, esi
     jnz .bad
-    shr r10d, 1                     ; how many = they call for
+    shr r10d, 1
     test r11d, r11d
     jz .no_padding
 .padding:
@@ -282,8 +234,6 @@ base64_:
     pop rbx
     ret
 
-; next_line_() -> rax: the next line of the text from r12 to r13, or 0 if
-; there is none; rdx: its length, without the line break. Moves r12 past it.
 next_line_:
     xor eax, eax
     cmp r12, r13
@@ -312,9 +262,6 @@ next_line_:
 .end:
     ret
 
-; public_key_decode_(text, key) -> 0, or what is wrong with the text of a
-; minisign.pub: a comment line, then the base64 of the algorithm "Ed", the
-; 8-byte ID of the key and its 32 bytes. Writes the ID and the key, 40 bytes.
 proc public_key_decode_
     lvar .bin, 48
     frame rbx, r12, r13
@@ -353,10 +300,6 @@ proc public_key_decode_
     done
 endproc
 
-; signature_decode_(text, length, sig) -> 0, or what is wrong with the text
-; of a signature file: an untrusted comment line; the base64 of the
-; algorithm, the key's ID and the signature; a line "trusted comment: ..."
-; and the base64 of the signature over the first signature and that comment.
 proc signature_decode_
     lvar .bin, 80
     lvar .comment
@@ -426,8 +369,6 @@ proc signature_decode_
     done
 endproc
 
-; ed25519_verify_(key, signature, message, length) -> 1 if the 64-byte
-; signature of the message was made with the secret half of the 32-byte key.
 proc ed25519_verify_
     frame rbx, r12, r13, r14, r15
     mov rbx, rdi
@@ -461,9 +402,6 @@ proc ed25519_verify_
     done
 endproc
 
-; minisign_verify_(key ID and key, build, length, sig) -> 0, or why the
-; signature does not hold for the build. A signature over the file itself,
-; which older versions of minisign made, is not taken.
 proc minisign_verify_
     lvar .hash, 64
     lvar .global, Buf_size
@@ -486,7 +424,6 @@ proc minisign_verify_
     ccall ed25519_verify_, &rbx+8, &r14+Sig.sig, &rbp+.hash, 64
     test eax, eax
     jz .bad
-    ; The trusted comment is signed with the signature it comes with.
     bufzero rbp+.global
     ccall buf_put, &rbp+.global, &r14+Sig.sig, 64
     ccall buf_put, &rbp+.global, [r14+Sig.comment], [r14+Sig.comment_len]
@@ -503,13 +440,6 @@ proc minisign_verify_
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The updater
-
-; updater_with(releases, platform, &current, public key, &updater) -> Err.
-; An updater for the releases at the URL `releases`, signed with the key in
-; `public key` (the text of a minisign.pub), for a build that is version
-; `current` for `platform`.
 proc updater_with
     lvar .key, 40
     lvar .length
@@ -569,7 +499,6 @@ proc updater_with
     done
 endproc
 
-; updater_new() -> the Updater for the project's releases and this build.
 proc updater_new
     lvar .current, Version_size
     lvar .updater
@@ -586,7 +515,6 @@ proc updater_new
     done
 endproc
 
-; updater_free(updater); null is fine.
 proc updater_free
     frame rbx
     mov rbx, rdi
@@ -600,7 +528,6 @@ proc updater_free
     done
 endproc
 
-; release_free(&release): free its strings.
 proc release_free
     frame rbx
     mov rbx, rdi
@@ -612,8 +539,6 @@ proc release_free
     done
 endproc
 
-; update_get_(updater, path, most, body) -> Err. Append what the releases
-; have at `path`, at most `most` bytes, to the Buf `body`.
 proc update_get_
     lvar .url, Buf_size
     frame rbx, r12, r13, r14
@@ -635,9 +560,6 @@ proc update_get_
     done
 endproc
 
-; updater_check(updater, &release, &newer) -> Err. Ask for the newest
-; release. `newer`, 8 bytes, is 1 if it is newer than this build, and then
-; `release` is filled in, to be freed with release_free; 0 if it is not.
 proc updater_check
     lvar .body, Buf_size
     frame rbx, r12, r13, r14
@@ -673,10 +595,6 @@ proc updater_check
     done
 endproc
 
-; updater_parse_latest(updater, json, length, &release, &newer) -> Err.
-; The release latest.json describes,
-; {"version": "0.3.0", "assets": {"linux-x86_64": "trashpanda-linux-x86_64", ...}},
-; with `newer` (8 bytes) 0 if it is not newer than this build.
 proc updater_parse_latest
     lvar .arena, Arena_size
     lvar .version, Version_size
@@ -727,8 +645,6 @@ proc updater_parse_latest
     ccall err_make, 0, "version %u.%u.%u has no build for %s", [rbp+.version+Version.major], [rbp+.version+Version.minor], [rbp+.version+Version.patch], [rbx+Updater.platform]
     jmp .failed
 .has_build:
-    ; The name goes into a URL and no further, but it is still held to
-    ; letters, digits, dots, dashes and underscores, and no dot first.
     mov r15, rax
     mov [rbp+.asset_len], rdx
     cmp byte [r15], '.'
@@ -756,7 +672,6 @@ proc updater_parse_latest
     ccall err_make, 0, "latest.json names an odd file, %Q", r15, [rbp+.asset_len]
     jmp .failed
 .safe_end:
-    ; A 0 before the name's end is as odd as any other byte.
     sub rsi, r15
     dec rsi
     cmp rsi, [rbp+.asset_len]
@@ -784,10 +699,6 @@ proc updater_parse_latest
     done
 endproc
 
-; update_verify_(updater, build, length, signature, length, &release) -> Err
-; unless the signature file's text shows the build to be signed with the
-; release key, as this platform's build of the release's version, and that
-; version to be newer than this one.
 proc update_verify_
     lvar .sig, Sig_size
     lvar .version, Version_size
@@ -814,11 +725,9 @@ proc update_verify_
     ccall err_make, 0, "refusing the download of version %u.%u.%u: it is not signed with the trashpanda release key (%s)", [r14+Version.major], [r14+Version.minor], [r14+Version.patch], rax
     done
 .signed:
-    ; The trusted comment is signed, so it can be believed from here on:
-    ; "trashpanda", the version and the platform, with one space between.
     mov r12, [rbp+.sig+Sig.comment]
     mov r13, [rbp+.sig+Sig.comment_len]
-    add r13, r12                    ; its end
+    add r13, r12
     mov rax, r13
     sub rax, r12
     cmp rax, 11
@@ -833,7 +742,7 @@ proc update_verify_
     ccall memchr, r12, ' ', rdx
     test rax, rax
     jz .unexpected
-    mov r15, rax                    ; the space after the version
+    mov r15, rax
     lea rax, [r15+1]
     mov [rbp+.platform], rax
     mov rdx, r13
@@ -879,9 +788,6 @@ proc update_verify_
     done
 endproc
 
-; updater_download(updater, &release, build) -> Err. Download the release's
-; build and its signature, and leave the build in the Buf `build` if the
-; signature holds.
 proc updater_download
     lvar .path, Buf_size
     lvar .signature, Buf_size
@@ -920,12 +826,6 @@ proc updater_download
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; Installing
-
-; update_unwritable_(errno, folder, page) -> the Err that says the
-; program's folder cannot be written to, so the update has to be downloaded
-; by hand from `page`.
 proc update_unwritable_
     frame rbx, r12, r13
     mov r12, rsi
@@ -940,11 +840,6 @@ proc update_unwritable_
     done
 endproc
 
-; update_create_staged_(folder, path, &fd) -> 0 or the errno. Create a new,
-; empty file in the folder to write a build to, leaving its path in the Buf
-; `path` and it open at `fd`, 8 bytes. Each attempt gets a file of its own,
-; so that a second update running at the same time cannot empty or delete a
-; build the first has already checked.
 proc update_create_staged_
     frame rbx, r12, r13, r14
     mov r12, rdi
@@ -980,9 +875,6 @@ proc update_create_staged_
     done
 endproc
 
-; updater_install(updater, &release, exe) -> Err. Download and check the
-; release, and swap it in for the running program. Leaves the program's
-; path in the Buf `exe`, to start the new version from.
 proc updater_install
     lvar .path, 4096
     frame rbx, r12, r13, r14
@@ -1004,8 +896,6 @@ proc updater_install
     done
 endproc
 
-; updater_install_at(updater, &release, exe) -> Err. updater_install for
-; the program at the path `exe`.
 proc updater_install_at
     frame
     xor ecx, ecx
@@ -1014,11 +904,6 @@ proc updater_install_at
     done
 endproc
 
-; updater_install_with(updater, &release, exe, swap, argument) -> Err.
-; Install the release over the program at `exe`, with
-; swap(staged, exe, argument) -> 0 or an errno putting the checked build in
-; its place; a null `swap` renames it there. The build is written into the
-; program's folder, so that renaming it into place stays on one drive.
 proc updater_install_with
     lvar .folder, Buf_size
     lvar .staged, Buf_size
@@ -1037,7 +922,6 @@ proc updater_install_with
     bufzero rbp+.staged
     bufzero rbp+.build
     mov qword [rbp+.fd], -1
-    ; Only the root, or nothing at all, has no folder.
     mov rsi, r13
 .root:
     movzx eax, byte [rsi]
@@ -1068,7 +952,6 @@ proc updater_install_with
     mov r15, rax
     jmp .end
 .there:
-    ; Find out whether the folder is writable before downloading anything.
     ccall update_create_staged_, [rbp+.folder+Buf.ptr], &rbp+.staged, &rbp+.fd
     test eax, eax
     jz .staged_made
@@ -1132,8 +1015,6 @@ proc updater_install_with
 .failed: db "failed", 0
 endproc
 
-; update_restart(exe) -> Err. Start the program at `exe` again, which opens
-; its window; this process is left to exit.
 proc update_restart
     lvar .argv, 16
     lvar .pipe
@@ -1142,8 +1023,6 @@ proc update_restart
     mov rbx, rdi
     mov [rbp+.argv], rbx
     mov qword [rbp+.argv+8], 0
-    ; The new program closes the pipe by starting; if it cannot start, what
-    ; stopped it comes through the pipe instead.
     ccall pipe2, &rbp+.pipe, O_CLOEXEC
     test eax, eax
     jnz .errno
@@ -1162,7 +1041,7 @@ proc update_restart
     test rax, rax
     jns .answered
     call __errno_location wrt ..plt
-    cmp dword [rax], 4              ; EINTR
+    cmp dword [rax], EINTR
     je .read
 .answered:
     mov edi, [rbp+.pipe]

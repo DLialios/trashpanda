@@ -1,5 +1,3 @@
-// Exercises src/moved.asm: finding chunks an update moved, and ordering
-// the copies. With an argument it also times the search.
 #include <assert.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -29,7 +27,6 @@ void log_text(Buf *);
 void buf_free(Buf *);
 void buf_clear(Buf *);
 
-// `size` bytes that look random, different for each `seed`.
 static uint8_t *noise(uint64_t seed, size_t size) {
     uint64_t state = seed * 0x9E3779B97F4A7C15ull | 1;
     uint8_t *out = malloc(size + 1);
@@ -68,18 +65,12 @@ static Wanted want(const uint8_t *data) {
     return w;
 }
 
-// ---------------------------------------------------------------------------
-// The checksum
-
 static void checks_the_rolling_checksum(void) {
-    // Adler-32 from 0: the sum of the bytes, and above it the sum of those sums.
     assert(adler0("abc", 3) == ((97 + 195 + 294) << 16 | 294));
     static uint8_t ones[70000];
     memset(ones, 255, sizeof ones);
     assert(adler0(ones, sizeof ones) == (6313u << 16 | 28288));
 
-    // Moved a byte at a time, it stays the checksum of the window, through
-    // noise, runs of the largest and the smallest bytes, and the steps between.
     size_t extra = 70000, size = WINDOW + extra;
     uint8_t *data = noise(77, size);
     memset(data + 2000, 255, 9000);
@@ -95,7 +86,6 @@ static void checks_the_rolling_checksum(void) {
         }
     }
     assert(sum == adler0(data + extra, WINDOW));
-    // A window of the largest bytes only, and of the smallest.
     uint8_t *flat = malloc(WINDOW + 5000);
     for (int byte = 0; byte < 256; byte += 255) {
         memset(flat, byte, WINDOW + 5000);
@@ -108,9 +98,6 @@ static void checks_the_rolling_checksum(void) {
     free(flat);
     free(data);
 }
-
-// ---------------------------------------------------------------------------
-// The search
 
 static void finds_chunks_at_any_offset_by_their_checksum(void) {
     uint8_t *first = noise(1, WINDOW), *second = noise(2, WINDOW), *absent = noise(3, WINDOW);
@@ -133,8 +120,6 @@ static void finds_chunks_at_any_offset_by_their_checksum(void) {
     assert(places[0].file == 0 && places[0].offset == 700);
     assert(places[1].file == 0 && places[1].offset == second_at);
     assert(places[2].file == -1);
-    // A chunk that is only partly in the region is not found, nor one whose
-    // checksum is not the manifest's, nor anything once stopped.
     Region later = {0, 701, size};
     moved_search(files, &later, 1, wanted, 3, 2, &stop, places);
     assert(places[0].file == -1 && places[1].file == 0 && places[1].offset == second_at && places[2].file == -1);
@@ -146,11 +131,9 @@ static void finds_chunks_at_any_offset_by_their_checksum(void) {
     moved_search(files, &whole, 1, wanted, 3, 2, &stop, places);
     assert(places[0].file == -1 && places[1].file == -1 && places[2].file == -1);
     stop = 0;
-    // Nothing wanted, and nowhere to look.
     moved_search(files, &whole, 1, wanted, 0, 2, &stop, places);
     moved_search(files, &whole, 0, wanted, 3, 2, &stop, places);
     assert(places[0].file == -1 && places[1].file == -1);
-    // A region that ends before the chunk does.
     Region early = {0, 0, 700 + WINDOW - 1};
     moved_search(files, &early, 1, wanted, 3, 0, &stop, places);
     assert(places[0].file == -1);
@@ -162,15 +145,11 @@ static void finds_chunks_at_any_offset_by_their_checksum(void) {
 }
 
 static void searches_many_files_with_many_threads(void) {
-    // Three files of chunks with gaps of every sort between them, so that
-    // chunks start at odd offsets and lie across the segments' edges.
     enum { CHUNKS = 14 };
     size_t gaps[CHUNKS] = {1, 0, 12345, 777777, 3, WINDOW - 1, 0, 0, 65521, 5552, 2 * WINDOW + 17, 1, 300000, 9};
     int file_of[CHUNKS] = {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2};
     uint8_t *chunks[CHUNKS + 4];
     for (int i = 0; i < CHUNKS + 4; i++) chunks[i] = noise(100 + i, WINDOW);
-    // Two chunks with one checksum: the second differs from the first in
-    // three bytes whose changes cancel out in both sums.
     memcpy(chunks[3], chunks[2], WINDOW);
     chunks[2][5000] = 10; chunks[2][5001] = 10; chunks[2][5002] = 10;
     chunks[3][5000] = 11; chunks[3][5001] = 8; chunks[3][5002] = 11;
@@ -190,7 +169,6 @@ static void searches_many_files_with_many_threads(void) {
         memcpy(content[f] + sizes[f], chunks[i], WINDOW);
         sizes[f] += WINDOW;
     }
-    // The first file holds its first chunk a second time, at its end.
     memcpy(content[0] + sizes[0], chunks[0], WINDOW);
     uint64_t again = sizes[0];
     sizes[0] += WINDOW;
@@ -199,13 +177,11 @@ static void searches_many_files_with_many_threads(void) {
     files[1] = write_file("b.bin", content[1], sizes[1]);
     files[2] = write_file("c.bin", content[2], sizes[2]);
     files[3] = "/tmp/tp-moved-no-such-file";
-    files[4] = write_file("short.bin", content[1], 1000);               // Shorter than a window.
+    files[4] = write_file("short.bin", content[1], 1000);
     uint8_t *cut = noise(900, WINDOW + WINDOW / 2);
-    files[5] = write_file("cut.bin", cut, WINDOW + WINDOW / 2);         // Shorter than its region says.
+    files[5] = write_file("cut.bin", cut, WINDOW + WINDOW / 2);
     free(cut);
 
-    // Wanted: every chunk, some that are nowhere, and one with the checksum
-    // of a chunk that is there but another SHA-1.
     enum { WANTED = CHUNKS + 5 };
     Wanted wanted[WANTED];
     for (int i = 0; i < CHUNKS + 4; i++) wanted[i] = want(chunks[i]);
@@ -224,7 +200,6 @@ static void searches_many_files_with_many_threads(void) {
             memset(places, 0x55, sizeof places);
             moved_search(files, regions, 6, wanted, WANTED, threads, &stop, places);
             for (int i = 0; i < CHUNKS; i++) {
-                // The chunk that is there twice may be found at either place.
                 int ok = places[i].file == file_of[i] && (places[i].offset == at[i] || (i == 0 && places[i].offset == again));
                 if (!ok) {
                     printf("chunk %d: found in %ld at %lu, is in %d at %lu (segment %lu, %zu threads)\n", i,
@@ -236,7 +211,6 @@ static void searches_many_files_with_many_threads(void) {
             for (int i = CHUNKS; i < WANTED; i++) assert(places[i].file == -1 && places[i].offset == 0);
         }
     }
-    // What could not be read is in the log, and held nothing up.
     Buf log = {0};
     log_text(&log);
     assert(strstr(log.ptr, "search: could not read \"/tmp/tp-moved-no-such-file\" at 0: No such file or directory (os error 2)"));
@@ -244,7 +218,6 @@ static void searches_many_files_with_many_threads(void) {
     assert(!strstr(log.ptr, "short.bin"));
     buf_free(&log);
 
-    // Many chunks wanted that are nowhere, among them the few that are.
     enum { MANY = 5000 };
     Wanted *many = malloc(MANY * sizeof *many);
     Place *found = malloc(MANY * sizeof *found);
@@ -299,16 +272,12 @@ static void times_the_search(void) {
         }
         free(wanted); free(places);
     }
-    // The last chunk of the file, which is there: found at the very end.
     Wanted last = want(data + size - WINDOW);
     Place place;
     moved_search(files, &region, 1, &last, 1, 1, &stop, &place);
     assert(place.file == 0 && place.offset == size - WINDOW);
     free(data);
 }
-
-// ---------------------------------------------------------------------------
-// The order of the copies: a straight copy of the Rust, to compare with.
 
 static int by_source(const void *a, const void *b) {
     const uint64_t *x = a, *y = b;
@@ -408,9 +377,6 @@ static size_t reference(const Move *moves, size_t n, uint64_t budget, uint64_t *
     return count;
 }
 
-// A file of one-byte chunks, each a letter. Copies what `new` has that
-// `old` has elsewhere, and returns the file after and how many chunks were
-// held in memory.
 static const char *run(const char *old, const char *new, uint64_t budget, int *holds) {
     static char disk[64];
     size_t old_len = strlen(old), new_len = strlen(new), len = old_len > new_len ? old_len : new_len;
@@ -461,32 +427,23 @@ static void expect(const char *old, const char *new, uint64_t budget, const char
 }
 
 static void orders_copies_so_that_none_overwrites_what_another_still_reads(void) {
-    // Content pushed up by something new before it, which is downloaded later: the last chunk goes first.
     expect("abcd", "Xabcd", 9, "aabcd", 0);
-    // Pulled down: the first goes first.
     expect("Xabcd", "abcd", 9, "abcdd", 0);
-    // One chunk wanted in several places, and one already in place.
     expect("abc", "cbcc", 9, "cbcc", 0);
-    // Two swapped, and five in a ring: one is held in memory while the others move.
     expect("ab", "ba", 9, "ba", 1);
     expect("abcde", "eabcd", 9, "eabcd", 1);
     expect("abcdef", "badcfe", 9, "badcfe", 3);
-    // The memory is for what is held at one time, and here that is one chunk.
     expect("abcdef", "badcfe", 1, "badcfe", 3);
-    // Without the memory for it, one chunk of a ring is left to be downloaded.
     int holds, same = 0;
     const char *disk = run("abcde", "eabcd", 0, &holds);
     for (int i = 0; i < 5; i++) same += disk[i] == "eabcd"[i];
     assert(same == 4 && holds == 0);
-    // No moves at all.
     Buf steps = {0};
     moved_schedule(NULL, 0, 9, &steps);
     assert(steps.len == 0);
     buf_free(&steps);
 }
 
-// Random moves within a few small files: the order is the Rust's, and
-// following it, every move reads what was there at the start.
 static void orders_random_moves_as_the_rust_does(void) {
     enum { MOVES = 48, FILES = 3, SPACE = 96 };
     static Move moves[MOVES];
@@ -496,11 +453,11 @@ static void orders_random_moves_as_the_rust_does(void) {
     size_t rings = 0, given_up = 0, total = 0;
     for (int round = 0; round < 6000; round++) {
         size_t n = 1 + rng() % MOVES, files = 1 + rng() % FILES, space = 4 + rng() % SPACE, longest = 1 + rng() % 8;
-        if (round % 5 == 0) longest = 1;     // Chunks of one size, as Steam's nearly all are.
+        if (round % 5 == 0) longest = 1;
         for (size_t i = 0; i < n; i++) {
             uint64_t size = round % 3 == 0 ? longest : 1 + rng() % longest;
             moves[i] = (Move){rng() % files, rng() % space, size, tos[i], 1 + rng() % 3};
-            if (round % 7 == 0) moves[i].from_off -= moves[i].from_off % longest;   // Lined up, as in a file of chunks.
+            if (round % 7 == 0) moves[i].from_off -= moves[i].from_off % longest;
             for (size_t t = 0; t < moves[i].nto; t++) {
                 tos[i][t] = (MoveTo){rng() % files, rng() % space};
                 if (round % 7 == 0) tos[i][t].offset -= tos[i][t].offset % longest;
@@ -514,10 +471,9 @@ static void orders_random_moves_as_the_rust_does(void) {
             printf("round %d: the order differs from the Rust's (%zu moves, budget %lu)\n", round, n, (unsigned long)budget);
             exit(1);
         }
-        // Follow it.
         for (size_t f = 0; f < FILES; f++)
             for (size_t i = 0; i < SPACE + 16; i++) disk[f][i] = start[f][i] = rng();
-        uint8_t state[MOVES] = {0};     // 1 held, 2 copied
+        uint8_t state[MOVES] = {0};
         uint64_t memory = 0;
         size_t copied = 0;
         for (size_t s = 0; s < want_count; s++) {
@@ -549,7 +505,7 @@ static void orders_random_moves_as_the_rust_does(void) {
                 for (size_t t = 0; t < each->nto; t++) memcpy(disk[each->to[t].file] + each->to[t].offset, data, each->size);
             }
         }
-        for (size_t i = 0; i < n; i++) assert(state[i] != 1);   // Whatever was held was written.
+        for (size_t i = 0; i < n; i++) assert(state[i] != 1);
         assert(memory == 0);
         given_up += n - copied;
         total += n;
@@ -558,7 +514,6 @@ static void orders_random_moves_as_the_rust_does(void) {
     printf("schedule: %zu moves in 6000 random sets, %zu held in memory, %zu given up\n", total, rings, given_up);
     assert(rings > 1000 && given_up > 1000);
 
-    // A big one: a file whose every chunk moved one place up, and a ring of all of them.
     enum { BIG = 70000 };
     Move *big = malloc(BIG * sizeof *big);
     MoveTo *to = malloc(BIG * sizeof *to);

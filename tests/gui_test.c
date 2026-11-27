@@ -1,21 +1,3 @@
-// Exercises the window (src/gui*.asm) without a screen, through the
-// toolkit's frames-without-a-window, with tests/stub_download.c standing in
-// for the download engine: the window tests of the Rust program's tests.rs,
-// and pictures of every state of the window to look at.
-//
-//   gui_test [DIR]             run the checks; pictures go to DIR (default /tmp/tp-gui-out)
-//   gui_test --window S [ZIP]  open the real window, with the package if one is given, and
-//                              close it after S seconds (under GDK_BACKEND=broadway this
-//                              needs no screen). It asks the real mirror and the real
-//                              releases, as the program does when it opens.
-//
-// Run it from the repository's root: it reads assets/, and 2440760.zip if it is there. To build it:
-//
-//   cc -o build/gui_test tests/gui_test.c build/{gui,gui_view,gui_package}.o
-//      build/{ui,ui_draw,ui_widgets,ui_gtk,ui_snap}.o
-//      build/{rt,crypto,json,log,http,common,zip,depot,glimpse,select,appinfo,update}.o
-//      $(pkg-config --cflags --libs gtk+-3.0 pangocairo fontconfig)
-//      -lcurl -lz -lzstd -llzma -lcrypto -lpthread -lm
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <assert.h>
@@ -29,7 +11,6 @@
 
 #include "stub_download.c"
 
-// ui.inc
 typedef struct { double x, y, w, h; } Rect;
 typedef struct { char *text; double x, y, w, h; } TextItem;
 typedef struct { int close, minimize, maximize, move, resize, cursor, repaint, repaint_ms; char *url; } Requests;
@@ -69,7 +50,6 @@ void ui_close(void);
 void ui_request_repaint_after(int);
 Err *ui_run(void (*)(void));
 
-// model.inc
 enum { WINDOWS, MAC, LINUX, NO_PLATFORM = -1 };
 enum { SEL_SYSTEM, SEL_ARCH, SEL_LANGUAGE, SEL_LOW_VIOLENCE, SEL_OTHER, SEL_DLC };
 typedef struct { const char *kind, *value; } Pair;
@@ -90,7 +70,6 @@ size_t offer_count(const Offer *, const Selector *);
 int selector_equal(const Selector *, const Selector *);
 int choices_without_has(const Choices *, uint32_t);
 
-// rt and the rest
 void crypto_init(void);
 void http_init(void);
 void log_start(const char *, int, char **);
@@ -103,7 +82,6 @@ void buf_free(Buf *);
 void buf_clear(Buf *);
 void err_free(Err *);
 
-// gui.inc
 enum { UPDATE_IDLE, UPDATE_CHECKING, UPDATE_AVAILABLE, UPDATE_INSTALLING, UPDATE_RESTARTING, UPDATE_FAILED };
 enum { NEXT_CHECKING, NEXT_DOWNLOAD, NEXT_PATCH, NEXT_RESUME, NEXT_DONE };
 enum { LOOK_TILES, LOOK_LIST };
@@ -152,9 +130,6 @@ static void (*frame_proc)(void) = gui_frame;
 #define CHECK(what) do { if (!(what)) { printf("FAILED line %d: %s\n", __LINE__, #what); failures++; } } while (0)
 
 static void nap_ms(int ms) { struct timespec ts = {ms / 1000, ms % 1000 * 1000000L}; nanosleep(&ts, NULL); }
-
-// ---------------------------------------------------------------------------
-// The window, driven
 
 static void frames(int n) { ui_snapshot_frames(frame_proc, n); }
 
@@ -208,9 +183,6 @@ static void hover(const char *text) {
     frames(2);
 }
 
-// ---------------------------------------------------------------------------
-// Packages made here
-
 static Depot *depot_of(uint32_t id, const char *file) {
     Depot *depot = calloc(1, sizeof *depot);
     depot->id = id;
@@ -219,7 +191,7 @@ static Depot *depot_of(uint32_t id, const char *file) {
     depot->nentries = depot->files = 1;
     depot->entries[0].name = (char *)file;
     depot->entries[0].namelen = strlen(file);
-    depot->entries[0].size = depot->size = 7;      // "content"
+    depot->entries[0].size = depot->size = 7;
     return depot;
 }
 
@@ -243,7 +215,6 @@ static Record *record_of(const char *json, uint32_t app) {
     return record;
 }
 
-// A package with a depot for each ID a record lists.
 static Package *package_for(const char *json, uint32_t app, const char *build, const uint32_t *ids, size_t count) {
     (void)json;
     Depot **depots = malloc(count * sizeof *depots);
@@ -253,8 +224,6 @@ static Package *package_for(const char *json, uint32_t app, const char *build, c
     return package;
 }
 
-// Show a package in memory as the Rust tests' `Drawn` does: only the package
-// and its choices, in a window `width` wide, no folder chosen.
 static void draw(Package *package, Record *record, double width) {
     gui_test_reset(NULL);
     gui_test_show(package, record);
@@ -263,9 +232,6 @@ static void draw(Package *package, Record *record, double width) {
     ui_snapshot_pointer_leave();
     for (int i = 0; i < 3; i++) { ui_snapshot_advance(200); frames(1); }
 }
-
-// ---------------------------------------------------------------------------
-// Package files made here
 
 static void varint(Buf *b, uint64_t value) {
     while (value >= 0x80) { buf_putc(b, (int)(value & 0x7f) | 0x80); value >>= 7; }
@@ -286,7 +252,6 @@ static void section(Buf *b, uint32_t magic, const Buf *data) {
 
 typedef struct { const char *name; const char *data; } File;
 
-// A manifest for a depot whose files are one chunk each.
 static Buf manifest(uint32_t depot, uint64_t id, const File *files, size_t count) {
     Buf payload = {0}, metadata = {0}, out = {0};
     for (size_t i = 0; i < count; i++) {
@@ -318,7 +283,6 @@ static Buf manifest(uint32_t depot, uint64_t id, const File *files, size_t count
     return out;
 }
 
-// A zip of files, stored as they are.
 typedef struct { Buf out, directory; int count; } Zip;
 static void zip_add(Zip *zip, const char *name, const void *data, size_t size) {
     uint32_t crc = (uint32_t)crc32(0, data, (uInt)size), at = (uint32_t)zip->out.len, n = (uint32_t)size;
@@ -341,7 +305,6 @@ static void zip_write(Zip *zip, const char *path) {
     memcpy(end + 8, &count, 2); memcpy(end + 10, &count, 2); memcpy(end + 12, &size, 4); memcpy(end + 16, &at, 4);
     buf_put(&zip->out, zip->directory.ptr, zip->directory.len);
     buf_put(&zip->out, end, 22);
-    // Written beside it and moved into place, as a newer package replaces an old one.
     char temp[600];
     snprintf(temp, sizeof temp, "%s.new", path);
     FILE *file = fopen(temp, "wb");
@@ -364,9 +327,6 @@ static char *record_json(uint32_t app, const char *name, uint32_t depot, uint32_
 
 typedef struct { uint32_t id; File files[2]; int nfiles; } DepotFiles;
 
-// Write at `path` a package with a manifest for each of the depots, each
-// file one chunk, and the app's record, so that no lookup runs. `build`
-// tells versions apart: it is added to every manifest ID.
 static void package_zip(const char *path, const DepotFiles *depots, int count, uint64_t build) {
     Zip zip = {0};
     Buf lua = {0};
@@ -389,7 +349,6 @@ static void package_zip(const char *path, const DepotFiles *depots, int count, u
     buf_free(&lua);
 }
 
-// A package of one app and one depot with no files, and no record.
 static void plain_zip(const char *path, uint32_t app, uint32_t depot) {
     Zip zip = {0};
     Buf lua = {0};
@@ -410,9 +369,6 @@ static void write_file(const char *path, const char *data) {
     fwrite(data, 1, strlen(data), file);
     fclose(file);
 }
-
-// ---------------------------------------------------------------------------
-// A local stand-in for the mirror
 
 typedef const char *(*Reply)(const char *path, char **body);
 static struct { int fd; char url[64]; Reply reply; pthread_mutex_t lock; char requests[256][32]; int count; } server;
@@ -483,16 +439,12 @@ static int requested(const char *path) {
     return count;
 }
 
-// Wait for the lookup to end, taking what it finds.
 static void lookup_ends(void) {
     for (int i = 0; gui_test_collect_found(); i++) {
         if (i > 1000) { printf("the lookup never ended\n"); failures++; return; }
         nap_ms(10);
     }
 }
-
-// ---------------------------------------------------------------------------
-// The tests of tests.rs
 
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
@@ -514,38 +466,32 @@ static void window_icon_is_a_square_png(void) {
 static void banner_mark_is_three_times_the_size_it_is_drawn_at(void) {
     uint32_t w, h;
     png_size("assets/mark.png", &w, &h);
-    CHECK(w == 108 && h == 90);                 // 36 by 30 points on the banner.
+    CHECK(w == 108 && h == 90);
 }
 
 static void the_banner_runs_from_navy_to_a_bright_blue(void) {
     CHECK(gui_blue_at(0.0) == 0x0b1830ff);
     CHECK(gui_blue_at(0.68) == 0x144b7eff);
     CHECK(gui_blue_at(1.0) == 0x1387b8ff);
-    // Between two of its colours it is between them, and past its ends it stays.
     CHECK(gui_blue_at(0.84) == 0x14699bff);
     CHECK(gui_blue_at(-1.0) == gui_blue_at(0.0) && gui_blue_at(2.0) == gui_blue_at(1.0));
 }
 
 static void a_press_resizes_the_window_only_near_its_edges(void) {
     Rect room = {0, 0, 1000, 700};
-    // The middle of each edge resizes one way.
     CHECK(gui_edge_at(&room, 500, 2) == EDGE_N);
     CHECK(gui_edge_at(&room, 500, 698) == EDGE_S);
     CHECK(gui_edge_at(&room, 2, 350) == EDGE_W);
     CHECK(gui_edge_at(&room, 998, 350) == EDGE_E);
-    // A corner resizes both ways, from further along the edge than the edge is deep.
     CHECK(gui_edge_at(&room, 2, 2) == EDGE_NW);
     CHECK(gui_edge_at(&room, 990, 2) == EDGE_NE);
     CHECK(gui_edge_at(&room, 2, 690) == EDGE_SW);
     CHECK(gui_edge_at(&room, 998, 690) == EDGE_SE);
-    // The rest of the window does not, the banner and its buttons included.
     CHECK(gui_edge_at(&room, 500, 26) == -1);
     CHECK(gui_edge_at(&room, 975, 26) == -1);
     CHECK(gui_edge_at(&room, 990, 690) == -1);
 }
 
-// over the hill's record, cut down: three systems, a redistributable
-// borrowed from another app, a DLC, and keys that are not depots.
 static const char OVER_THE_HILL[] = "{\"status\": \"success\", \"data\": {\"2929250\": {\"appid\": \"2929250\","
     "\"common\": {\"name\": \"over the hill\", \"type\": \"Game\"},"
     "\"depots\": {"
@@ -558,7 +504,6 @@ static const char OVER_THE_HILL[] = "{\"status\": \"success\", \"data\": {\"2929
     "\"public-beta\": {\"buildid\": \"26489201\", \"description\": \"Preview of upcoming updates.\"}},"
     "\"privatebranches\": \"1\"}}}}";
 
-// A record with every kind of tag.
 static const char EVERY_TAG[] = "{\"status\": \"success\", \"data\": {\"100\": {"
     "\"depots\": {"
     "\"101\": {},"
@@ -585,12 +530,10 @@ static void the_window_shows_the_game_its_build_and_its_choices(void) {
     const char *wanted[] = {"over the hill", "Build 26326013", "SYSTEM", "Windows", "Linux", "DLC", "1 of 1 chosen", "7 B",
                             "over the hill - Supporter Edition"};
     for (size_t i = 0; i < sizeof wanted / sizeof *wanted; i++) HAS(wanted[i]);
-    // Only the package's depots count, so there is no macOS; and no depot names.
     const char *unwanted[] = {"macOS", "VC 2022 Redist (Shared from App 228980)", "over the hill (from the .lua)", "this computer", "Newer build"};
     for (size_t i = 0; i < sizeof unwanted / sizeof *unwanted; i++) HAS_NOT(unwanted[i]);
     shot("drawn-over-the-hill");
 
-    // Without the record: the .lua file's name, and systems from the files.
     draw(package, NULL, 1000);
     const char *plain[] = {"over the hill (from the .lua)", "Build 26326013", "Windows", "Linux"};
     for (size_t i = 0; i < sizeof plain / sizeof *plain; i++) HAS(plain[i]);
@@ -598,20 +541,17 @@ static void the_window_shows_the_game_its_build_and_its_choices(void) {
     HAS_NOT("Newer build");
     CHECK(!has("DLC"));
 
-    // One depot for one system: nothing to choose, so only what to do next, and nothing said of the system.
     Package *only = package_of(2929250, "over the hill (from the .lua)", "26326013 (public branch)", depots + 1, 1);
     draw(only, record_of(OVER_THE_HILL, 2929250), 1000);
     HAS("Choose a folder, then press Download.");
     CHECK(!has("SYSTEM") && !has("Windows") && !has("Linux") && !has("DLC"));
     shot("drawn-nothing-to-choose");
-    // A depot with no tags at all: the same.
     Depot *plain_depot = depot_of(77, "data.pak");
     Package *untagged = package_of(2929250, "over the hill (from the .lua)", "26326013 (public branch)", &plain_depot, 1);
     draw(untagged, record_of(OVER_THE_HILL, 2929250), 1000);
     HAS("Choose a folder, then press Download.");
     CHECK(!has("SYSTEM"));
 
-    // Every kind of tag: tiles under a heading for each, and the DLC list.
     uint32_t ids[] = {101, 102, 103, 104, 105, 106, 107, 108, 109, 110};
     Package *every = package_for(EVERY_TAG, 100, NULL, ids, 10);
     draw(every, record_of(EVERY_TAG, 100), 1000);
@@ -623,7 +563,6 @@ static void the_window_shows_the_game_its_build_and_its_choices(void) {
 }
 
 static void tells_an_update_from_a_first_download(void) {
-    // The window's part: what the main button says for what a check found.
     CHECK(gui_next_of(0, 0, 0, 0) == NEXT_DOWNLOAD && !strcmp(gui_next_label(NEXT_DOWNLOAD), "Download"));
     CHECK(gui_next_of(0, 0, 0, 10) == NEXT_DOWNLOAD);
     CHECK(gui_next_of(0, 0, 4, 10) == NEXT_RESUME && !strcmp(gui_next_label(NEXT_RESUME), "Resume"));
@@ -646,7 +585,6 @@ static void a_narrow_window_wraps_the_title_and_the_buttons(void) {
     ids[9] = 20;
     buf_puts(&json, "\"20\":{\"dlcappid\":\"200\"},\"branches\":{\"public\":{\"buildid\":\"9\",\"timebuildupdated\":\"1793981763\"}}}}}}");
     Package *package = package_for(json.ptr, 100, "1", ids, 10);
-    // Nothing may reach past the window: what is lined up on the right would be pushed out of it.
     int widths[] = {640, 1000};
     for (int i = 0; i < 2; i++) {
         draw(package, record_of(json.ptr, 100), widths[i]);
@@ -655,7 +593,6 @@ static void a_narrow_window_wraps_the_title_and_the_buttons(void) {
         HAS("Build 1");
         shot(i ? "drawn-long-name-1000" : "drawn-long-name-640");
     }
-    // Narrower than the name itself: it is broken over lines.
     draw(package, record_of(json.ptr, 100), 400);
     CHECK(right_edge() <= 400);
     shot("drawn-long-name-400");
@@ -681,7 +618,6 @@ static const char **values(int count) {
 
 static void draws_a_short_choice_as_tiles_and_a_long_one_as_a_list(void) {
     Selector tier = {SEL_OTHER, intern("tier")}, language = {SEL_LANGUAGE, NULL};
-    // "None" counts: 10 values and None are 11 tiles, 11 values and None a list of 12.
     int counts[] = {10, 11}, wanted[] = {LOOK_TILES, LOOK_LIST};
     for (int i = 0; i < 2; i++) {
         OfferKind kind = {intern("tier"), values(counts[i]), (size_t)counts[i]};
@@ -692,14 +628,12 @@ static void draws_a_short_choice_as_tiles_and_a_long_one_as_a_list(void) {
         const Kind *found = look_of(&kinds, &tier);
         CHECK(found && (int)found->look == wanted[i]);
         buf_free(&kinds);
-        // So does "No extra".
         Offer spoken = {.languages = values(counts[i]), .nlanguages = (size_t)counts[i]};
         gui_arranged(&spoken, &kinds);
         found = look_of(&kinds, &language);
         CHECK(found && (int)found->look == wanted[i]);
         buf_free(&kinds);
     }
-    // DLC is a list however few there are.
     uint32_t one[] = {7}, two[] = {7, 8};
     Offer few = {.systems = 1u << WINDOWS | 1u << LINUX, .dlc = one, .ndlc = 1};
     Buf kinds = {0};
@@ -709,7 +643,6 @@ static void draws_a_short_choice_as_tiles_and_a_long_one_as_a_list(void) {
           list[1].sel.kind == SEL_DLC && list[1].look == LOOK_LIST);
     buf_free(&kinds);
 
-    // Every tile kind first, then the lists, DLC last.
     OfferKind others[] = {{intern("a"), values(40), 40}, {intern("b"), values(3), 3}};
     Offer offer = {.systems = 1u << WINDOWS | 1u << LINUX, .low_violence = 1, .archs = values(2), .narchs = 2,
                    .languages = values(15), .nlanguages = 15, .other = others, .nother = 2, .dlc = two, .ndlc = 2};
@@ -727,10 +660,9 @@ static void says_what_to_press_when_there_is_nothing_to_choose(void) {
         CHECK((want) == NULL ? said == NULL : said && !strcmp(said, (want) ? (want) : "")); } while (0)
     PRESS(gui_next_of(0, 0, 0, 0), 0, 0, "Choose a folder, then press Download.");
     PRESS(gui_next_of(0, 0, 0, 10), 1, 0, "Press Download to begin.");
-    PRESS(gui_next_of(0, 0, 10, 10), 1, 0, (const char *)NULL);        // It is all there already.
+    PRESS(gui_next_of(0, 0, 10, 10), 1, 0, (const char *)NULL);
     PRESS(gui_next_of(0, 1, 4, 10), 1, 0, "Press Patch to begin.");
     PRESS(gui_next_of(0, 0, 4, 10), 1, 0, "Press Resume to continue.");
-    // Nothing while a check or a download runs.
     CHECK(gui_next_of(1, 1, 4, 10) == NEXT_CHECKING);
     PRESS(NEXT_CHECKING, 1, 0, (const char *)NULL);
     PRESS(NEXT_RESUME, 1, 1, (const char *)NULL);
@@ -764,18 +696,15 @@ static void a_tile_a_round_row_and_a_tick_each_change_the_choice(void) {
     for (size_t i = 0; i < sizeof wanted / sizeof *wanted; i++) HAS(wanted[i]);
     shot("drawn-clicks");
 
-    // A tile.
     Choices *choices = gui_test_choices();
-    CHECK(choices->has_system && choices->system == LINUX);     // The system this runs on.
+    CHECK(choices->has_system && choices->system == LINUX);
     click("Windows");
     CHECK(choices->has_system && choices->system == WINDOWS);
     CHECK(skipped(21) && !skipped(20));
-    // A round row: the list starts on No extra, as there is no English.
     CHECK(choices->language == NULL);
     click("German");
     CHECK(choices->language && !strcmp(choices->language, "german"));
     CHECK(!skipped(1) && skipped(2));
-    // A box to tick, by its name.
     click("Clicks - Extras");
     CHECK(choices_without_has(choices, 200) && skipped(22));
     HAS("0 of 1 chosen");
@@ -787,7 +716,6 @@ static void a_tile_a_round_row_and_a_tick_each_change_the_choice(void) {
 }
 
 static void long_lists_keep_their_rows_and_their_scroll_bars_clear_of_the_windows(void) {
-    // Two lists too long to both fit: each keeps its ten rows, so the kinds scroll as a whole.
     Buf json = {0};
     uint32_t ids[45];
     buf_puts(&json, "{\"status\": \"success\", \"data\": {\"7\": {\"depots\": {");
@@ -804,7 +732,6 @@ static void long_lists_keep_their_rows_and_their_scroll_bars_clear_of_the_window
     draw(package, record_of(json.ptr, 7), 1000);
     HAS("No extra");
     HAS("lang09");
-    // The second list is below the first, which keeps its ten rows: scroll to it.
     Rect first = where("LANGUAGE");
     ui_snapshot_pointer(500, first.y + 4);
     frames(2);
@@ -816,9 +743,6 @@ static void long_lists_keep_their_rows_and_their_scroll_bars_clear_of_the_window
     ui_snapshot_wheel(0, -500);
     frames(3);
     double both = right_edge();
-    // The bar that scrolls them as a whole has room of its own at the right,
-    // so the lists, and the bars inside them, end short of it.
-    // The DLC alone fit, and their All and None buttons reach the edge.
     Package *alone = package_for(json.ptr, 7, NULL, ids + 15, 30);
     draw(alone, record_of(json.ptr, 7), 1000);
     HAS("DLC 501");
@@ -856,12 +780,9 @@ static void a_package_replaced_under_the_same_name_is_read_again(void) {
     Progress *progress = gui_test_progress();
     CHECK(progress->done == strlen(old) && progress->total == strlen(old));
     CHECK(gui_test_has_previous());
-    CHECK(!gui_test_collect_found());           // The package carries the record: no lookup.
+    CHECK(!gui_test_collect_found());
     CHECK(gui_test_record_name() && !strcmp(gui_test_record_name(), "Game"));
 
-    // A newer package takes the old one's name while the window is behind
-    // others: coming back to the front, the window reads it again and checks
-    // the folder again, with nothing from the check of the old one.
     nap_ms(20);
     package_zip(path, second, 2, 1);
     gui_test_come_back();
@@ -872,12 +793,10 @@ static void a_package_replaced_under_the_same_name_is_read_again(void) {
     CHECK(progress->done == 0 && progress->total == strlen(new) + 4);
     CHECK(!stub.last_previous);
 
-    // Choosing it again, or dropping it on the window, reads it again
-    // without the window going behind others.
     package_zip(path, first, 1, 2);
     CHECK(gui_test_settle());
     chosen_files(&files);
-    CHECK(!strcmp(files.ptr, "123 game.bin\n124 extra.bin\n"));     // The file is not looked at every frame.
+    CHECK(!strcmp(files.ptr, "123 game.bin\n124 extra.bin\n"));
     gui_test_choose(path);
     CHECK(gui_test_settle());
     chosen_files(&files);
@@ -885,18 +804,15 @@ static void a_package_replaced_under_the_same_name_is_read_again(void) {
     progress = gui_test_progress();
     CHECK(progress->done == strlen(old) && progress->total == strlen(old));
 
-    // A check of the same package and folder starts from the one before:
-    // unticking and ticking the depot again asks with it.
     int checks = stub.checks;
     gui_test_set_output(scratch);
     CHECK(gui_test_settle() && stub.checks == checks + 1 && !stub.last_previous);
     gui_test_set_output(scratch);
-    CHECK(gui_test_settle() && stub.checks == checks + 1);       // Nothing changed: no check.
+    CHECK(gui_test_settle() && stub.checks == checks + 1);
     gui_test_set_output(out);
     CHECK(gui_test_settle() && stub.checks == checks + 2);
     CHECK(gui_test_has_previous());
 
-    // A running download keeps its package until it ends.
     package_zip(path, second, 2, 3);
     gui_test_idle_download();
     gui_test_come_back();
@@ -914,7 +830,6 @@ static void a_package_replaced_under_the_same_name_is_read_again(void) {
 }
 
 static const char *late_first(const char *path, char **body) {
-    // The first app's record comes late, after the second's, and has a DLC to look up.
     if (!strcmp(path, "/10")) { nap_ms(400); *body = record_json(10, "First", 11, 12); }
     else if (!strcmp(path, "/20")) *body = record_json(20, "Second", 0, 0);
     else *body = record_json(12, "First's DLC", 0, 0);
@@ -933,13 +848,12 @@ static void a_lookup_for_an_earlier_package_changes_nothing(void) {
     gui_test_open(second);
     lookup_ends();
     CHECK(gui_test_record_name() && !strcmp(gui_test_record_name(), "Second"));
-    nap_ms(800);                                // The first app's record has come by now.
+    nap_ms(800);
     gui_test_collect_found();
     CHECK(gui_test_record_name() && !strcmp(gui_test_record_name(), "Second"));
     size_t count;
     gui_test_skip(&count);
     CHECK(count == 0);
-    // The first lookup stopped once its record came, without looking up the DLC.
     CHECK(server.count == 2 && requested("/10") == 1 && requested("/20") == 1);
     gui_test_reset(NULL);
 }
@@ -951,7 +865,6 @@ static const char *from_the_mirror(const char *path, char **body) {
 }
 
 static void a_package_that_carries_the_record_needs_no_mirror(void) {
-    // The window's part of the Rust test: with the record in the package no lookup runs.
     char good[300], bad[300];
     snprintf(good, sizeof good, "%s/good.zip", scratch);
     snprintf(bad, sizeof bad, "%s/bad.zip", scratch);
@@ -975,16 +888,14 @@ static void a_package_that_carries_the_record_needs_no_mirror(void) {
     serve_with(from_the_mirror);
     gui_test_reset(server.url);
     gui_test_open(good);
-    CHECK(!gui_test_collect_found());           // No lookup runs.
+    CHECK(!gui_test_collect_found());
     CHECK(gui_test_record_name() && !strcmp(gui_test_record_name(), "Carried"));
-    CHECK(server.count == 0);                   // The mirror is not asked.
-    // Its DLC's name is the package's own.
+    CHECK(server.count == 0);
     frame_proc = gui_frame;
     ui_snapshot_resize(1000, 700);
     frames(3);
     HAS("Carried");
     HAS("Carried DLC");
-    // A record that is no use is passed over, and the mirror asked after all.
     gui_test_open(bad);
     lookup_ends();
     CHECK(gui_test_record_name() && !strcmp(gui_test_record_name(), "From the mirror"));
@@ -992,8 +903,6 @@ static void a_package_that_carries_the_record_needs_no_mirror(void) {
 }
 
 static void checks_what_is_already_downloaded_and_reuses_the_result(void) {
-    // The window's part: what a check finds is shown, kept for the next check
-    // of the same package and folder, and not used for another.
     char path[300], out[300], file[400];
     snprintf(path, sizeof path, "%s/check.zip", scratch);
     snprintf(out, sizeof out, "%s/check-out", scratch);
@@ -1007,7 +916,6 @@ static void checks_what_is_already_downloaded_and_reuses_the_result(void) {
     stub.checks = 0;
     gui_test_set_output(out);
     gui_test_open(path);
-    // Nothing downloaded yet.
     CHECK(gui_test_settle());
     Progress *progress = gui_test_progress();
     CHECK(stub.checks == 1 && progress->done == 0 && progress->total == 28 && !stub.last_previous);
@@ -1016,29 +924,25 @@ static void checks_what_is_already_downloaded_and_reuses_the_result(void) {
     HAS("to download");
     HAS("Download");
     HAS("1 of 1 depots");
-    // An interrupted download: one of the two files.
     write_file(file, "all of the game");
     gui_test_choose(path);
     CHECK(gui_test_settle());
     progress = gui_test_progress();
-    CHECK(stub.checks == 2 && progress->done == 15 && !stub.last_previous);     // Read again: nothing from before.
+    CHECK(stub.checks == 2 && progress->done == 15 && !stub.last_previous);
     frames(3);
     HAS("53.6%");
     HAS("downloaded\n15 B of 28 B");
     HAS("Resume");
     shot("check-resume-small");
     CHECK(gui_test_has_previous());
-    // No folder: nothing is there, and nothing is checked.
     gui_test_set_output("");
     CHECK(gui_test_settle() && stub.checks == 2);
     progress = gui_test_progress();
     CHECK(progress->done == 0 && progress->total == 0 && !gui_test_has_previous());
     frames(3);
     HAS("28 B");
-    // Back in the folder: the check starts from the one before.
     gui_test_set_output(out);
     CHECK(gui_test_settle() && stub.checks == 3 && stub.last_previous);
-    // What a check could not do is said at the foot, in a few words.
     stub.fail = "Permission denied (os error 13)";
     gui_test_choose(path);
     CHECK(gui_test_settle());
@@ -1050,12 +954,9 @@ static void checks_what_is_already_downloaded_and_reuses_the_result(void) {
     CHECK(stub.live_on_disk == 0);
 }
 
-// ---------------------------------------------------------------------------
-// The window as a whole: what a press does, and pictures to look at
-
 static const char *canned_record(const char *path, char **body) {
     if (!strcmp(path, "/2440760")) {
-        nap_ms(400);                            // Long enough to see the window wait for it.
+        nap_ms(400);
         *body = strdup("{\"status\": \"success\", \"data\": {\"2440760\": {\"common\": {\"name\": \"GRAVHOUNDS\"}, \"depots\": {"
                        "\"228989\": {\"config\": {\"oslist\": \"windows\"}, \"depotfromapp\": \"228980\"},"
                        "\"228990\": {\"config\": {\"oslist\": \"windows\"}, \"depotfromapp\": \"228980\"},"
@@ -1065,7 +966,6 @@ static const char *canned_record(const char *path, char **body) {
     return "200 OK";
 }
 
-// A game in fourteen languages with twenty DLC, each a depot.
 static Package *big_package(Record **record) {
     const char *languages[] = {"english", "german", "french", "italian", "koreana", "spanish", "schinese", "tchinese", "russian",
                                "japanese", "brazilian", "polish", "turkish", "ukrainian"};
@@ -1112,7 +1012,6 @@ static void pictures(void) {
     ui_snapshot_window(1, 0);
     ui_snapshot_pointer_leave();
 
-    // The window as it opens.
     gui_test_reset(NULL);
     frames(3);
     HAS("Trash Panda");
@@ -1121,7 +1020,6 @@ static void pictures(void) {
     HAS("Package");
     HAS("Download to");
     HAS("Download");
-    // With nothing under way the window is at rest: no frame asks for another.
     CHECK(!ui_snapshot_requests()->repaint && !ui_snapshot_requests()->repaint_ms);
     shot("welcome");
     ui_snapshot_resize(640, 420);
@@ -1131,14 +1029,11 @@ static void pictures(void) {
     ui_snapshot_resize(1000, 700);
     frames(2);
 
-    // The checks on a real package need one beside the program: it holds
-    // depot keys, so the repository does not carry it.
     snprintf(real, sizeof real, "%s/2440760.zip", getcwd(path, sizeof path));
     int have_real = access(real, R_OK) == 0;
     Buf log = {0};
     if (!have_real) printf("gui: no 2440760.zip here, skipping the checks on a real package\n");
     if (have_real) {
-    // Browse opens the dialog for the package, and its answer is read.
     Rect browse = where("Browse…");
     click_at(browse.x + browse.w / 2, browse.y + browse.h / 2);
     CHECK(ui_snapshot_dialog_kind() == DIALOG_OPEN_ZIP && gui_test_picking() == PICK_PACKAGE);
@@ -1146,7 +1041,6 @@ static void pictures(void) {
     ui_snapshot_dialog(real);
     frames(3);
     CHECK(gui_test_picking() == PICK_NONE);
-    // The real package, with no mirror: the systems are worked out from the files.
     HAS("GRAVHOUNDS");
     HAS("Build 26772776");
     HAS("6.3 GiB");
@@ -1155,14 +1049,12 @@ static void pictures(void) {
     frames(2);
     CHECK(!ui_snapshot_requests()->repaint && !ui_snapshot_requests()->repaint_ms);
     shot("real-package-no-mirror");
-    // The other Browse asks for a folder, and choosing one starts a check, which finds nothing there.
     Rect to = where("Download to");
     click_at(browse.x + browse.w / 2, to.y + to.h / 2);
     CHECK(ui_snapshot_dialog_kind() == DIALOG_FOLDER && gui_test_picking() == PICK_OUTPUT);
-    // While it is open neither Browse can be pressed again.
     click_at(browse.x + browse.w / 2, browse.y + browse.h / 2);
     CHECK(ui_snapshot_dialog_kind() == DIALOG_FOLDER && gui_test_picking() == PICK_OUTPUT);
-    ui_snapshot_dialog(NULL);                   // Cancelled: nothing changes.
+    ui_snapshot_dialog(NULL);
     frames(2);
     CHECK(gui_test_picking() == PICK_NONE && !has(out));
     click_at(browse.x + browse.w / 2, to.y + to.h / 2);
@@ -1175,12 +1067,10 @@ static void pictures(void) {
     HAS("6.3 GiB");
     shot("real-package-folder");
 
-    // The same with Steam's record, from a stand-in for the mirror.
     serve_with(canned_record);
     gui_test_reset(server.url);
     gui_test_open(real);
     frames(2);
-    // Until the record comes: the systems from the files, and a spinner by the name.
     HAS("3 of 3 depots");
     CHECK(ui_snapshot_requests()->repaint || ui_snapshot_requests()->repaint_ms > 0);
     Rect build = where("Build 26772776");
@@ -1198,19 +1088,16 @@ static void pictures(void) {
     HAS("Windows");
     HAS("Linux");
     shot("real-package-record");
-    // Windows takes the redistributables too; Linux only the game.
     HAS("1 of 3 depots");
     click("Windows");
     HAS("3 of 3 depots");
     shot("real-package-windows");
-    // The build is a link to SteamDB.
     click("Build 26772776");
-    CHECK(ui_snapshot_requests()->url == NULL);     // Asked for in the frame of the click, two frames ago.
+    CHECK(ui_snapshot_requests()->url == NULL);
     hover("Build 26772776");
     shot("tooltip-build");
     CHECK(any_contains("The app's builds on SteamDB"));
 
-    // The depots, in their window.
     click("3 of 3 depots");
     HAS("Depots");
     HAS("3 of 3 depots chosen");
@@ -1223,7 +1110,6 @@ static void pictures(void) {
     gui_test_windows(0, 0);
     }
 
-    // A package that cannot be read.
     snprintf(path, sizeof path, "%s/not-a-package.zip", scratch);
     write_file(path, "this is not a zip file");
     gui_test_reset(NULL);
@@ -1236,7 +1122,6 @@ static void pictures(void) {
     HAS("Could not read the package: it does not exist");
     shot("missing-package");
 
-    // A game with a great deal to choose.
     Record *record;
     Package *big = big_package(&record);
     gui_test_reset(NULL);
@@ -1249,7 +1134,6 @@ static void pictures(void) {
     HAS("LANGUAGE");
     HAS("14 to choose from");
     shot("big-1000x700");
-    // The kinds scroll as a whole when the window is too short for them.
     ui_snapshot_pointer(500, 250);
     frames(2);
     ui_snapshot_wheel(0, 420);
@@ -1258,7 +1142,6 @@ static void pictures(void) {
     HAS("DLC");
     HAS("20 of 20 chosen");
     HAS("Soundtrack");
-    // None, All and a search in the DLC's list.
     click("None");
     HAS("0 of 20 chosen");
     shot("big-none");
@@ -1282,10 +1165,9 @@ static void pictures(void) {
     shot("big-640x420");
     ui_snapshot_resize(1000, 700);
     frames(3);
-    // The depots window, with chips and what there is no room for counted.
     gui_test_windows(0, 1);
     frames(3);
-    HAS("23 of 39 depots chosen");               // Those for Linux, 64-bit, English and every DLC.
+    HAS("23 of 39 depots chosen");
     HAS("64-bit");
     HAS("no tags");
     CHECK(has("402") && !has("401"));
@@ -1294,7 +1176,6 @@ static void pictures(void) {
     frames(2);
     HAS("401");
     shot("depots-big-all");
-    // Ticking one by hand takes it in; unticking leaves it out again.
     Rect row = where("401");
     click_at(row.x - 17, row.y + row.h / 2);
     HAS("24 of 39 depots chosen");
@@ -1312,27 +1193,24 @@ static void pictures(void) {
     CHECK(right_edge() <= 640);
     ui_snapshot_resize(1000, 700);
     frames(2);
-    // Its close button closes it.
     Rect title = where("Depots");
     click_at(title.x + title.w / 2 + (1000 - 2 * 48) / 2 - 16, title.y + title.h / 2);
     CHECK(!has("Depots") && !has("23 of 39 depots chosen"));
     frames(2);
 
-    // A check under way, held until it is let go.
     gui_test_set_output(out);
     stub.hold = 1;
     frames(3);
     HAS("Checking…");
     HAS("checking what is\nalready downloaded…");
     shot("checking");
-    // Something to resume, as a check found it.
     stub.hold = 0;
     stub.scripted = 1;
     stub.total = 80ull << 30;
     stub.done = 30ull << 30;
     gui_test_pause();
     CHECK(gui_test_settle());
-    gui_test_choose("(in memory)");            // Not a file: but the check before is set aside.
+    gui_test_choose("(in memory)");
     frames(1);
     gui_test_show(big, NULL);
     gui_test_show(big, record_of("{\"status\":\"success\",\"data\":{\"400\":{\"common\":{\"name\":\"Raccoons of the Lost Bin\"},\"depots\":{\"401\":{\"config\":{\"oslist\":\"windows\"}},\"402\":{\"config\":{\"oslist\":\"linux\"}}}}}}", 400));
@@ -1342,7 +1220,6 @@ static void pictures(void) {
     HAS("Resume");
     HAS("downloaded\n30.0 GiB of 80.0 GiB");
     shot("resume");
-    // Another version is there: a patch, and what only has to be moved.
     stub.update = 1;
     stub.elsewhere = 29ull << 30;
     gui_test_set_output(scratch);
@@ -1353,7 +1230,6 @@ static void pictures(void) {
     HAS("Patch");
     HAS("downloaded\n30.0 GiB of 80.0 GiB\nand 29.0 GiB more only has to be moved");
     shot("patch");
-    // Everything is there.
     stub.update = 0;
     stub.elsewhere = 0;
     stub.done = stub.total;
@@ -1366,7 +1242,6 @@ static void pictures(void) {
     HAS("Download");
     shot("all-there");
 
-    // A download: press the button, and it runs.
     stub.done = 30ull << 30;
     stub.fetched = 1ull << 30;
     stub.received = 900ull << 20;
@@ -1389,7 +1264,6 @@ static void pictures(void) {
     HAS("30.0 GiB of 80.0 GiB\n48.2 MiB/s");
     CHECK(ui_snapshot_requests()->repaint_ms > 0 && ui_snapshot_requests()->repaint_ms <= 250);
     shot("downloading");
-    // The fields and the choices cannot be changed meanwhile.
     Rect field = where("(in memory)");
     click_at(field.x + 5, field.y + 5);
     ui_snapshot_text("x");
@@ -1398,18 +1272,15 @@ static void pictures(void) {
     hover("Pause");
     shot("downloading-hover");
     ui_snapshot_pointer_leave();
-    // Before it downloads, it copies what an older version has in other places.
     gui_test_progress()->local = 1;
     frames(2);
     HAS("30.0 GiB of 80.0 GiB\nusing what is already here");
     shot("downloading-copying");
     gui_test_progress()->local = 0;
-    // No estimate yet.
     stub.rates = (Rates){0};
     frames(2);
     HAS("30.0 GiB of 80.0 GiB\n--");
     stub.rates = (Rates){1, 1, 48.2 * (1 << 20), 7500};
-    // Narrow: the time left joins the small lines.
     ui_snapshot_resize(760, 500);
     frames(3);
     HAS("30.0 GiB of 80.0 GiB\n48.2 MiB/s   ·   2h 05m left");
@@ -1420,7 +1291,6 @@ static void pictures(void) {
     shot("downloading-640x420");
     ui_snapshot_resize(1000, 700);
     frames(2);
-    // An update on offer cannot be installed while a download runs.
     Version version = {9, 9, 9};
     gui_test_update(UPDATE_AVAILABLE, &version, NULL, NULL);
     frames(2);
@@ -1429,7 +1299,6 @@ static void pictures(void) {
     CHECK(any_contains("Pause the download first"));
     shot("update-blocked");
     ui_snapshot_pointer_leave();
-    // Pause.
     click("Pause");
     for (int i = 0; i < 100 && !gui_test_settle(); i++) nap_ms(10);
     frames(3);
@@ -1437,7 +1306,6 @@ static void pictures(void) {
     CHECK(gui_test_has_previous());
     shot("paused");
 
-    // An update on offer, being installed, and gone wrong.
     hover("Update to 9.9.9");
     CHECK(any_contains("Install version 9.9.9"));
     shot("update-available");
@@ -1464,19 +1332,17 @@ static void pictures(void) {
     ui_snapshot_resize(1000, 700);
     gui_test_update(UPDATE_IDLE, NULL, NULL, NULL);
 
-    // What went wrong, at the foot.
     gui_test_error("Giving up after 20 chunks failed to download: could not connect; check the internet connection");
     frames(2);
     shot("error");
     gui_test_error(NULL);
 
-    // The log, in its window, and saving it.
     for (int i = 0; i < 300; i++)
         log_fmt("chunk failed: https://cache%u.steamcontent.com/depot/2440761/chunk/0123456789abcdef0123456789abcdef01234567 (%q at %u, 1048576 bytes), round 0, after 10004 ms: the connection timed out",
                 (uint64_t)(i % 7), "Game/Content/Paks/pakchunk0-Windows.pak", (uint64_t)i << 20);
     frames(2);
     Rect foot = where("Resume");
-    click_at(foot.x - (140 - foot.w) / 2 - 8 - 20, foot.y + 5);     // The square button beside it.
+    click_at(foot.x - (140 - foot.w) / 2 - 8 - 20, foot.y + 5);
     frames(2);
     HAS("Log");
     HAS("Export log…");
@@ -1496,7 +1362,6 @@ static void pictures(void) {
         CHECK(fgets(line, sizeof line, saved) && strstr(line, "0.0"));
         fclose(saved);
     }
-    // It cannot be saved where there is no folder: said at the foot.
     click("Export log…");
     ui_snapshot_dialog("/nonexistent/folder/log.txt");
     frames(3);
@@ -1509,13 +1374,11 @@ static void pictures(void) {
     gui_test_error(NULL);
     frames(2);
 
-    // A file dropped on the window is the package.
     if (have_real) {
         ui_snapshot_drop(real);
         frames(3);
         HAS("GRAVHOUNDS");
     }
-    // The window's own buttons, and its edges.
     ui_snapshot_pointer(1000 - 23, 26);
     frames(2);
     shot("close-hover");
@@ -1541,7 +1404,6 @@ static void pictures(void) {
     ui_snapshot_button(1); frames(1);
     CHECK(ui_snapshot_requests()->resize == EDGE_SE + 1);
     ui_snapshot_button(0); frames(2);
-    // A window that fills the screen has no edges to resize it by.
     ui_snapshot_window(1, 1);
     ui_snapshot_pointer(998, 690); frames(3);
     CHECK(ui_snapshot_requests()->cursor == 0);
@@ -1556,8 +1418,6 @@ static void pictures(void) {
     stub.live_on_disk = live;
 }
 
-// What the window makes of a check for a newer version and of an install,
-// as their threads hand the results back.
 static void update_ends(void) {
     for (int i = 0; i < 200 && (gui_test_update_state() == UPDATE_CHECKING || gui_test_update_state() == UPDATE_INSTALLING); i++) {
         nap_ms(5);
@@ -1572,7 +1432,6 @@ static void takes_what_an_update_check_and_an_install_end_with(void) {
     frame_proc = gui_frame;
     ui_snapshot_resize(1000, 700);
     frames(2);
-    // A check that fails, or finds nothing newer, shows nothing: only the log hears of it.
     gui_test_update_job(0, err_make(err_io(111), "could not check for updates"), 0, &version, NULL);
     CHECK(ui_snapshot_requests()->repaint_ms == 0);
     frames(1);
@@ -1581,12 +1440,10 @@ static void takes_what_an_update_check_and_an_install_end_with(void) {
     gui_test_update_job(0, NULL, 0, &version, NULL);
     update_ends();
     CHECK(gui_test_update_state() == UPDATE_IDLE && !any_contains("Update to"));
-    // A newer release is offered on the banner.
     gui_test_update_job(0, NULL, 1, &version, NULL);
     update_ends();
     CHECK(gui_test_update_state() == UPDATE_AVAILABLE);
     HAS("Update to 9.9.9");
-    // Installed, but the new program does not start: say so.
     gui_test_update_job(1, NULL, 0, &version, "/nonexistent/trashpanda");
     frames(1);
     HAS("Updating to 9.9.9…");
@@ -1594,7 +1451,6 @@ static void takes_what_an_update_check_and_an_install_end_with(void) {
     CHECK(gui_test_update_state() == UPDATE_FAILED);
     HAS("Updated to 9.9.9. Close this window and start Trash Panda again.");
     CHECK(!has("Release page"));
-    // The program's folder cannot be written to: where to get it by hand.
     Err *unwritable = err_make(NULL, "cannot write to /somewhere (Permission denied (os error 13)); download the new version by hand from https://github.com/DLialios/trashpanda/releases/tag/v9.9.9");
     unwritable->kind = 6;
     gui_test_update_job(1, unwritable, 0, &version, NULL);
@@ -1608,13 +1464,11 @@ static void takes_what_an_update_check_and_an_install_end_with(void) {
     HAS(said);
     HAS("Release page");
     click("Release page");
-    // Anything else: in a few words.
     gui_test_update_job(1, err_make(err_make(NULL, "it is not signed with the trashpanda release key"), "refusing the download of version 9.9.9"),
                         0, &version, NULL);
     update_ends();
     HAS("Refusing the download of version 9.9.9");
     CHECK(!has("Release page"));
-    // Installed and started: the pill says so, and the window closes.
     gui_test_update_job(1, NULL, 0, &version, "/bin/true");
     frames(1);
     int closed = 0;
@@ -1630,7 +1484,6 @@ static void takes_what_an_update_check_and_an_install_end_with(void) {
     gui_test_reset(NULL);
 }
 
-// Tags there is no room for are counted.
 static void tags_without_room_are_counted(void) {
     const char *json = "{\"status\":\"success\",\"data\":{\"500\":{\"common\":{\"name\":\"Tags\"},\"depots\":{"
         "\"501\":{\"config\":{\"oslist\":\"windows,macos,linux\",\"osarch\":\"64\",\"language\":\"brazilian\",\"lowviolence\":\"1\","
@@ -1655,7 +1508,6 @@ static void tags_without_room_are_counted(void) {
     CHECK(any_contains("+"));
     CHECK(right_edge() <= 640);
     shot("depots-tags-640x420");
-    // The unknown kinds are offered too, under Steam's names for them.
     gui_test_windows(0, 0);
     ui_snapshot_resize(1000, 700);
     frames(3);
@@ -1667,7 +1519,6 @@ static void tags_without_room_are_counted(void) {
     gui_test_reset(NULL);
 }
 
-// A long session with a package open must not grow.
 static void an_idle_window_does_not_grow(void) {
     Record *record;
     Package *big = big_package(&record);
@@ -1690,13 +1541,11 @@ static void an_idle_window_does_not_grow(void) {
     printf("3000 frames: %ld bytes more in use (%zu -> %zu)\n", grown, before, after);
     CHECK(grown < 64 * 1024);
     gui_test_windows(0, 0);
-    // Opening packages over and over, with lookups and checks: nothing is left behind.
     char path[300], out[300];
     snprintf(path, sizeof path, "%s/2862860.zip", scratch);
     snprintf(out, sizeof out, "%s/replaced-out", scratch);
     gui_test_reset(NULL);
     for (int i = 0; i < 20; i++) { gui_test_set_output(out); gui_test_choose(path); gui_test_settle(); frames(2); gui_test_reset(NULL); }
-    // The session log grows with every package; what it takes is not counted.
     Buf log = {0};
     log_text(&log);
     long log_before = (long)log.len, lines_before = 0, lines_after = 0;
@@ -1715,15 +1564,13 @@ static void an_idle_window_does_not_grow(void) {
     CHECK(stub.live_on_disk == 0);
 }
 
-// ---------------------------------------------------------------------------
-
 static double quit_after;
 static int window_frames;
 static void window_frame(void) {
     gui_frame();
     window_frames++;
     if (ui_in.time > quit_after) ui_close();
-    ui_request_repaint_after(50);               // So that the time to close comes.
+    ui_request_repaint_after(50);
 }
 
 int main(int argc, char **argv) {
@@ -1732,8 +1579,6 @@ int main(int argc, char **argv) {
     log_start("window", argc, argv);
     if (argc > 2 && !strcmp(argv[1], "--window")) {
         quit_after = atof(argv[2]);
-        // As the program opens it: looking the app up on the real mirror, and
-        // checking the real releases for a newer version.
         gui_test_reset("https://api.steamcmd.net/v1/info");
         if (argc > 3) gui_test_choose(argv[3]);
         gui_test_check_for_update();

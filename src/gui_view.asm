@@ -1,26 +1,22 @@
-; gui_view.asm - what the window draws round the package: the banner that
-; is its title bar, the two path fields, the readout at its foot, the log
-; and the depots in windows of their own, and the edges that resize it.
-
 %define MODULE_GUI
 %define GUI_PART_VIEW
 %include "gui.inc"
 
 %strcat VERSION_TEXT "v", VERSION
 
-; Where the row at the foot of the window lies, for its parts.
 struc Readout
-    .right:     resq 1              ; where its content ends
-    .rowy:      resq 1              ; the top of the row
-    .rowh:      resq 1              ; its height: that of the big number
-    .mid:       resq 1              ; the line its buttons are centred on
+    .right:     resq 1
+    .rowy:      resq 1
+    .rowh:      resq 1
+    .mid:       resq 1
     .bottom:    resq 1
-    .notex:     resq 1              ; where the small lines beside the number begin
+    .notex:     resq 1
 endstruc
 
 section .bss
     align 8
 ro:     resb Readout_size
+mark_image: resq 1
 
 section .rodata
     align 8
@@ -29,8 +25,6 @@ f32_100:    dd 100.0
 mark_png:   incbin "assets/mark.png"
 mark_png_end:
 
-; The drawings, each on a 20 by 20 grid: 1, a count and that many points
-; for a line; 2 and two corners for a rounded square; 0 ends one.
     align 8
 icon_log:
     dq 2, 2.0, 3.5, 18.0, 16.5
@@ -56,13 +50,6 @@ icons:
 
 section .text
 
-; ---------------------------------------------------------------------------
-; Icons
-
-; draw_icon_(ICON_*, colour; xmm0: centre x, xmm1: centre y, xmm2: size,
-; xmm3: line width): draw the icon round its centre, `size` points across,
-; from its drawing on a 20 by 20 grid. The window's buttons fill the grid
-; from 2 to 18.
 proc draw_icon_
     lvar .cx
     lvar .cy
@@ -87,7 +74,6 @@ proc draw_icon_
     je .line
     cmp rax, 2
     jne .end
-    ; A square with rounded corners, from one corner to the other.
     fcalc [rbp+.r+Rect.x], [rbx], sub, 10.0, mul, [rbp+.scale], add, [rbp+.cx]
     fcalc [rbp+.r+Rect.y], [rbx+8], sub, 10.0, mul, [rbp+.scale], add, [rbp+.cy]
     fcalc [rbp+.r+Rect.w], [rbx+16], sub, [rbx], mul, [rbp+.scale]
@@ -119,9 +105,6 @@ proc draw_icon_
     done
 endproc
 
-; gui_centered(text, font, colour, &pos; xmm0: size) -> the Text, drawn
-; with each line centred. pos is three doubles: x, y and the width to
-; centre in.
 proc gui_centered
     lvar .text
     frame rbx
@@ -136,11 +119,6 @@ proc gui_centered
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The banner
-
-; pill_(words; xmm0: x) -> UI_* bits. News of a release, on the banner: a
-; dot in the colour of news and the words, in a pill to press.
 proc pill_
     lvar .x
     lvar .words
@@ -179,9 +157,6 @@ proc pill_
     done
 endproc
 
-; release_news_(xmm0: x): on the banner, beside the version: a newer
-; version, in a pill that installs it when pressed, and then says how that
-; is going.
 proc release_news_
     lvar .x
     lvar .blocked
@@ -200,7 +175,6 @@ proc release_news_
     call ui_enable_pop
     jmp .end
 .installing:
-    ; The pill stays while it does, with nothing left to press.
     ccall ui_fmt, "Updating to %u.%u.%u…", [app+App.release+Version.major], [app+App.release+Version.minor], [app+App.release+Version.patch]
     mov rbx, rax
     ccall ui_enable_push, 0
@@ -209,8 +183,6 @@ proc release_news_
     call ui_enable_pop
     jmp .end
 .available:
-    ; Why it cannot be installed now. (A debug build of the Rust program is
-    ; never replaced by an update; this program has no such build.)
     xor eax, eax
     cmp dword [fst+FrameState.downloading], 0
     je .reason
@@ -243,10 +215,6 @@ proc release_news_
 .s_pause: db "Pause the download first; Resume continues it afterwards", 0
 endproc
 
-; gui_banner(): the banner across the top, which is the window's title bar
-; too: the raccoon, the name and the version, news of a release, and the
-; buttons that minimise, maximise and close the window. Dragging it moves
-; the window, and a double click maximises it or puts it back.
 proc gui_banner
     lvar .rect, Rect_size
     lvar .r, Rect_size
@@ -260,7 +228,6 @@ proc gui_banner
     lvar .cx
     frame rbx, r12, r13
     rset rbp+.rect, 0.0, 0.0, [ui_in+UiInput.w], BANNER
-    ; Before what is on it, so that the buttons on it take their own presses.
     ccall ui_id, "banner"
     ccall ui_interact, rax, &rbp+.rect, UI_CLICK | UI_DRAG
     test eax, UI_DOUBLE
@@ -276,15 +243,13 @@ proc gui_banner
     call ui_start_move
 .fill:
     ccall ui_fill_gradient, &rbp+.rect, &banner_stops, 4
-    ; The raccoon's head, drawn three times the size it is shown at, so
-    ; that it stays sharp on a dense screen.
-    cmp qword [app+App.mark], 0
+    cmp qword [mark_image], 0
     jne .mark
     ccall ui_image_load, &mark_png, mark_png_end - mark_png
-    mov [app+App.mark], rax
+    mov [mark_image], rax
 .mark:
     rset rbp+.r, 15.0, 11.0, MARK_W, MARK_H
-    mov rdi, [app+App.mark]
+    mov rdi, [mark_image]
     test rdi, rdi
     jz .words
     ccall ui_image, rdi, &rbp+.r
@@ -294,7 +259,6 @@ proc gui_banner
     fcalc [rbp+.tx], 60.0
     fcalc [rbp+.ty], [rax+Text.h], mul, -0.5, add, 26.0
     uidraw [rbp+.title], [rbp+.tx], [rbp+.ty]
-    ; The version stands on the line the name is written on.
     fargs 0.6
     ccall ui_color_fade, UI_WHITE
     uitext [rbp+.version], VERSION_TEXT, UI_FONT_REGULAR, rax, 13.0
@@ -303,7 +267,6 @@ proc gui_banner
     fcalc [rbp+.vx], [rbp+.tx], add, [rax+Text.w], add, 9.0
     fcalc [rbp+.vy], [rbp+.ty], add, [rax+Text.ascent], sub, [rcx+Text.ascent]
     uidraw [rbp+.version], [rbp+.vx], [rbp+.vy]
-    ; News of a release, in the room up to the window's buttons.
     mov rcx, [rbp+.version]
     fcalc [rbp+.r+Rect.x], [rbp+.vx], add, [rcx+Text.w], add, 12.0
     fcalc [rbp+.r+Rect.y], 0.0
@@ -316,8 +279,6 @@ proc gui_banner
     call release_news_
     call ui_clip_pop
 .buttons:
-    ; Close, maximise or restore, minimise, from the right. Each lights up
-    ; under the pointer, and the one that closes the window does so in red.
     xor ebx, ebx
 .button:
     lea rax, [rbx+1]
@@ -345,7 +306,6 @@ proc gui_banner
     fargs 0.0
     ccall ui_fill_rect, &rbp+.r, rax
 .icon:
-    ; Which drawing, and what it is called.
     mov r13d, ICON_CLOSE
     test ebx, ebx
     jz .draw
@@ -389,7 +349,6 @@ proc gui_banner
     rodata
     align 8
 .button_w: dq WINDOW_BUTTON
-; What each button is for, for a pointer resting on it; 16 bytes each.
 .names:
     db "Log", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     db "Minimize", 0, 0, 0, 0, 0, 0, 0, 0
@@ -398,12 +357,6 @@ proc gui_banner
     db "Close", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 endproc
 
-; ---------------------------------------------------------------------------
-; The readout at the foot
-
-; log_button_(xmm0: its right edge): the button that shows or hides the
-; log: a square with a terminal's prompt drawn on it, as tall as the big
-; button it is beside and as round at the corners.
 proc log_button_
     lvar .r, Rect_size
     lvar .id
@@ -442,9 +395,6 @@ proc log_button_
 .hide: db "Hide the log", 0
 endproc
 
-; big_button_(text, enabled; xmm0: its right edge) -> UI_* bits. A large
-; button in the accent colour: the one thing to press next. Leaves where
-; it begins in [ro+Readout.right].
 proc big_button_
     lvar .r, Rect_size
     lvar .size, 16
@@ -468,11 +418,6 @@ proc big_button_
     done
 endproc
 
-; gui_readout(): the progress in big type with the Pause button, or before
-; a download, how much there is to download with the Download, Resume or
-; Patch button. The log's button is beside either, and both are one row of
-; the same height, so that the foot of the window stays where it is. Sets
-; where the readout begins, for what is drawn above it.
 proc gui_readout
     lvar .percent
     lvar .amount
@@ -501,7 +446,6 @@ proc gui_readout
     movq rax, xmm0
     ccall ui_fmt, "%.1f%%", rax
     mov [rbp+.percent], rax
-    ; How much the depots ticked hold; r13 says whether any is.
     xor r12d, r12d
     xor r13d, r13d
     call gui_parsed
@@ -523,7 +467,6 @@ proc gui_readout
     mov r13d, 1
     jmp .depot
 .sized:
-    ; The big figure, and the small lines beside it.
     mov rax, [rbp+.percent]
     mov [rbp+.amount], rax
     lea rax, [.s_empty]
@@ -532,7 +475,6 @@ proc gui_readout
     jne .layout
     mov r8, [fst+FrameState.done]
     mov r9, [fst+FrameState.total]
-    ; What an older version has in other places is copied, not downloaded.
     mov rax, [app+App.progress]
     mov r14, [rax+Progress.elsewhere]
     test r8, r8
@@ -568,11 +510,9 @@ proc gui_readout
     mov [rbp+.note], rax
 
 .layout:
-    ; The row is as tall as the big digits, whatever the figure is.
     uitext [rbp+.t], "0", UI_FONT_BOLD, UI_TEXT_STRONG, 64.0
     mov rax, [rbp+.t]
     fcalc [ro+Readout.rowh], [rax+Text.h]
-    ; The panel: its margin, a space, the row, what went wrong, a space.
     fcalc [rbp+.height], [ro+Readout.rowh], add, 23.0
     mov qword [rbp+.err], 0
     cmp qword [app+App.error], 0
@@ -594,13 +534,10 @@ proc gui_readout
     uidraw [rbp+.number], PANEL_MARGIN, [ro+Readout.rowy]
     mov rax, [rbp+.number]
     fcalc [ro+Readout.notex], [rax+Text.w], add, 16.0
-    ; Beside the foot of the number, from the bottom up: the space is about
-    ; what the big digits leave under their baseline.
     fcalc [rbp+.y], [ro+Readout.bottom], sub, 12.0
     cmp dword [fst+FrameState.downloading], 0
     jne .downloading
 
-    ; Before a download: the depots, as a link that shows them.
     test rbx, rbx
     jz .small
     xor r14d, r14d
@@ -641,8 +578,6 @@ proc gui_readout
     fcalc [rbp+.y], [rbp+.y], sub, [rax+Text.h]
     uidraw [rbp+.t], [ro+Readout.notex], [rbp+.y]
 .buttons:
-    ; Ready when there is something ticked, somewhere to put it, and
-    ; nothing else under way.
     xor esi, esi
     cmp dword [fst+FrameState.checking], 0
     jne .main
@@ -673,20 +608,16 @@ proc gui_readout
     ccall meter_update, &app+App.meter, [app+App.progress], rax, &rbp+.rates
     ccall rates_speed_text, &rbp+.rates, &rbp+.speed
     ccall rates_left_text, &rbp+.rates, &rbp+.left
-    ; The time left is in large type before the buttons, if all of it fits there.
     uitext [rbp+.large], &rbp+.left, UI_FONT_BOLD, UI_TEXT_STRONG, 40.0
     uitext [rbp+.word], "left", UI_FONT_REGULAR, UI_TEXT_WEAK, 22.0
     mov rax, [rbp+.large]
     mov rcx, [rbp+.word]
     fcalc [rbp+.time_w], [rax+Text.w], add, 8.0, add, [rcx+Text.w]
-    ; The room after the number, against the note, the gap, the two buttons
-    ; and the spaces between them.
     fcalc [rbp+.w], [ro+Readout.right], sub, [ro+Readout.notex], sub, 484.0, sub, [rbp+.time_w]
     xor eax, eax
     fcmp [rbp+.w], 0.0
     setae al
     mov [rbp+.roomy], rax
-    ; Before it downloads, it copies what an older version has in other places.
     mov rcx, [app+App.progress]
     lea r12, [.s_local]
     cmp dword [rcx+Progress.local], 0
@@ -723,7 +654,6 @@ proc gui_readout
     call log_button_
     cmp qword [rbp+.roomy], 0
     je .error
-    ; Level with the buttons, and "left" on the line the figures stand on.
     mov rax, [rbp+.large]
     mov rcx, [rbp+.word]
     fcalc [rbp+.x], [ro+Readout.right], sub, 48.0, sub, TIME_GAP, sub, [rbp+.time_w]
@@ -751,12 +681,6 @@ proc gui_readout
 .s_pausing:     db "Pausing…", 0
 endproc
 
-; ---------------------------------------------------------------------------
-; Between the banner and the readout
-
-; path_field_(label, hint, text Buf, PICK_*, &y): a labelled text field
-; filling the row, with a Browse button, which opens the file dialog for it
-; unless one is open. Moves y on to the next row.
 proc path_field_
     lvar .label
     lvar .hint
@@ -772,13 +696,11 @@ proc path_field_
     mov rbx, rdx
     mov r12d, ecx
     mov r13, r8
-    ; The label, as wide as the other's, so that the fields line up.
     uitext [rbp+.t], [rbp+.label], UI_FONT_REGULAR, UI_TEXT, UI_SIZE_BODY
     mov rax, [rbp+.t]
     fcalc [rbp+.rowh], [rax+Text.h], add, 4.0
     fcalc [rbp+.v], [rbp+.rowh], sub, [rax+Text.h], mul, 0.5, add, [r13]
     uidraw [rbp+.t], PANEL_MARGIN, [rbp+.v]
-    ; The field takes the room left of the button's.
     fcalc [rbp+.r+Rect.x], PANEL_MARGIN, add, LABEL, add, UI_SPACING_X
     fcalc [rbp+.r+Rect.y], [r13]
     fcalc [rbp+.r+Rect.w], [ui_in+UiInput.w], sub, PANEL_MARGIN, sub, [rbp+.r+Rect.x], sub, 72.0, max, 24.0
@@ -808,8 +730,6 @@ proc path_field_
     done
 endproc
 
-; welcome_(&area): what to do first, in the middle of the space left. The
-; area is x, y, width and bottom.
 proc welcome_
     lvar .pos, 24
     lvar .v
@@ -827,8 +747,6 @@ proc welcome_
     done
 endproc
 
-; gui_central(): the two path fields, and under them the package: its
-; choices, or why it cannot be read, or what to do first.
 proc gui_central
     lvar .clip, Rect_size
     lvar .y
@@ -843,7 +761,6 @@ proc gui_central
     ccall ui_clip_push, &rbp+.clip
     fcalc [rbp+.y], BANNER, add, PANEL_MARGIN, add, 6.0
     fcalc [rbp+.w], [ui_in+UiInput.w], sub, PANEL_MARGIN, sub, PANEL_MARGIN
-    ; What went wrong with an update, and where to get it by hand.
     cmp qword [app+App.update], UPDATE_FAILED
     jne .fields
     uitext [rbp+.t], [app+App.update_message], UI_FONT_REGULAR | UI_TEXT_WRAP, UI_ERROR, UI_SIZE_BODY, [rbp+.w]
@@ -851,7 +768,6 @@ proc gui_central
     mov rbx, [rbp+.t]
     cmp qword [app+App.update_page], 0
     je .failed_done
-    ; The link follows the words on their line if there is room, else under them.
     uitext [rbp+.id], "Release page", UI_FONT_REGULAR, UI_HYPERLINK, UI_SIZE_BODY
     mov rax, [rbp+.id]
     fcalc [rbp+.x], [rbx+Text.w], add, PANEL_MARGIN, add, UI_SPACING_X
@@ -872,7 +788,6 @@ proc gui_central
     fargs [rbp+.x], [rbp+.y], UI_SIZE_BODY
     ccall ui_link, rax, "Release page", UI_FONT_REGULAR, 0
     mov r12d, eax
-    ; As egui does for a link: where it leads, for a pointer resting on it.
     ccall ui_tooltip, [rbp+.t], [app+App.update_page]
     test r12d, UI_CLICKED
     jz .failed_done
@@ -912,11 +827,6 @@ proc gui_central
     done
 endproc
 
-; ---------------------------------------------------------------------------
-; The log, in a window of its own
-
-; log_rows_() -> how many lines the log has. Reads the session log into the
-; window's own copy and finds where each line begins.
 proc log_rows_
     frame rbx
     ccall buf_clear, &app+App.log_text
@@ -941,17 +851,12 @@ proc log_rows_
     done
 endproc
 
-; modal_size_(&size): how large the inside of a window that opens over the
-; middle of the main one is: a margin in from its edges, less its own title
-; and frame.
 section .text
 modal_size_:
     fcalc [rdi], [ui_in+UiInput.w], sub, MODAL_MARGIN, sub, MODAL_MARGIN, sub, UI_MODAL_EXTRA_W, max, 200.0
     fcalc [rdi+8], [ui_in+UiInput.h], sub, MODAL_MARGIN, sub, MODAL_MARGIN, sub, UI_MODAL_EXTRA_H, max, 120.0
     ret
 
-; gui_show_log(): the session log in a window of its own, with a button to
-; save it.
 proc gui_show_log
     lvar .body, Rect_size
     lvar .r, Rect_size
@@ -987,7 +892,6 @@ proc gui_show_log
     mov [rbp+.export], rax
     ccall ui_tooltip, [rbp+.id], "Save the log to a text file, for a bug report"
     call ui_enable_pop
-    ; The lines, in a box that scrolls both ways and stays at the end.
     fcalc [rbp+.r+Rect.y], [rbp+.body+Rect.y], add, [rbp+.size+8], add, UI_SPACING_Y
     fcalc [rbp+.r+Rect.h], [rbp+.body+Rect.h], sub, [rbp+.size+8], sub, UI_SPACING_Y, max, 0.0
     fcalc [rbp+.r+Rect.w], [rbp+.body+Rect.w]
@@ -1001,7 +905,6 @@ proc gui_show_log
     mov [rbp+.count], rax
     ccall ui_id, "log rows"
     ccall ui_scroll_begin, rax, &rbp+.r, UI_SCROLL_V | UI_SCROLL_H | UI_SCROLL_STICK, &rbp+.view
-    ; Each row on one line, so that only the rows in view need laying out.
     fargs UI_ROW_MONO
     ccall ui_scroll_rows, &rbp+.view, [rbp+.count]
     mov rbx, rax
@@ -1038,13 +941,6 @@ proc gui_show_log
 .row_h: dq UI_ROW_MONO
 endproc
 
-; ---------------------------------------------------------------------------
-; The depots, in a window of their own
-
-; chips_(words, count; xmm0: x, xmm1: the row's top, xmm2: where the room
-; ends): tags in small outlined chips, or a weak "no tags". A tag too long
-; for the room left is cut short, and those there is no room for at all
-; are counted.
 proc chips_
     lvar .x
     lvar .y
@@ -1068,7 +964,6 @@ proc chips_
 .word:
     cmp r13, r12
     jae .end
-    ; Keep room for the count, unless this is the last tag.
     fcalc [rbp+.room], [rbp+.limit], sub, [rbp+.x]
     lea rax, [r13+1]
     cmp rax, r12
@@ -1087,7 +982,6 @@ proc chips_
     uidraw [rbp+.t], [rbp+.x], [rbp+.v]
     jmp .end
 .chip:
-    ; Less the chip's own margins.
     fcalc [rbp+.room], [rbp+.room], sub, 16.0
     uitext [rbp+.t], [rbx+r13*8], UI_FONT_REGULAR | UI_TEXT_TRUNCATE, UI_TEXT, 11.0, [rbp+.room]
     mov rax, [rbp+.t]
@@ -1108,10 +1002,6 @@ proc chips_
     done
 endproc
 
-; depot_row_(depot, &view, editable; xmm0: its top): a row of the depots
-; window: a box to tick, the ID, the tags, the size. Hovering it shows the
-; manifest, the package's comment on the depot, and every tag in full, as
-; the row may have no room for them all.
 proc depot_row_
     lvar .y
     lvar .r, Rect_size
@@ -1130,14 +1020,12 @@ proc depot_row_
     mov r13d, edx
     movsd [rbp+.y], xmm0
     mov r14d, [rbx+Depot.id]
-    ; The row as a whole, under its box, for the hover text.
     rset rbp+.r, [r12+ScrollView.x], [rbp+.y], [r12+ScrollView.w], UI_INTERACT_H
     ccall ui_id, "depot row"
     ccall ui_id_mix, rax, r14
     mov [rbp+.id], rax
     ccall ui_interact, rax, &rbp+.r, UI_HOVER
     mov [rbp+.bits], rax
-    ; The box to tick.
     ccall gui_skip_has, r14
     xor eax, 1
     mov [rbp+.wanted], rax
@@ -1158,14 +1046,12 @@ proc depot_row_
     fcalc [rbp+.v], UI_INTERACT_H, sub, [rax+Text.h], mul, 0.5, add, [rbp+.y]
     fcalc [rbp+.x], [r12+ScrollView.x], add, 26.0
     uidraw [rbp+.t], [rbp+.x], [rbp+.v]
-    ; The size, at the right.
     ccall ui_fmt, "%H", [rbx+Depot.size]
     uitext [rbp+.t], rax, UI_FONT_REGULAR, UI_TEXT, UI_SIZE_BODY
     mov rax, [rbp+.t]
     fcalc [rbp+.limit], [r12+ScrollView.x], add, [r12+ScrollView.w], sub, [rax+Text.w]
     uidraw [rbp+.t], [rbp+.limit], [rbp+.v]
     fcalc [rbp+.limit], [rbp+.limit], sub, UI_SPACING_X
-    ; The tags, in the room between.
     bufzero rbp+.words
     ccall tagmap_get, &app+App.picker+Picker.tags, r14
     test rax, rax
@@ -1204,8 +1090,6 @@ proc depot_row_
     done
 endproc
 
-; gui_show_depots(): the depots in a window of its own, in ID order, each
-; with its tags and a box to tick it by hand.
 proc gui_show_depots
     lvar .body, Rect_size
     lvar .r, Rect_size
@@ -1231,7 +1115,6 @@ proc gui_show_depots
     ccall ui_modal_begin, rax, "Depots", &app+App.picker+Picker.list_open, &rbp+.body
     test eax, eax
     jz .end
-    ; How many are chosen, and at the right whether all are listed.
     xor r12d, r12d
     xor r13d, r13d
 .count_chosen:
@@ -1274,7 +1157,6 @@ proc gui_show_depots
     jz .listed
     mov dword [app+App.picker+Picker.list_all], 0
 .listed:
-    ; The depots listed, in ID order.
     mov rdi, [rbx+Package.ndepots]
     shl rdi, 3
     add rdi, 8
@@ -1295,7 +1177,6 @@ proc gui_show_depots
     test eax, eax
     jnz .pick
 .take:
-    ; Put it in its place among those before it.
     mov rax, [rbp+.list]
     mov rcx, r13
 .shift:
@@ -1357,25 +1238,19 @@ proc gui_show_depots
 .pitch: dq 21.0
 endproc
 
-; ---------------------------------------------------------------------------
-; The edges
-
-; gui_edge_at(&room; xmm0: x, xmm1: y) -> which way a press there resizes a
-; window that fills `room`: UI_EDGE_*, or -1 unless it is within EDGE of an
-; edge, and both ways within CORNER of a corner along it.
 section .text
 public gui_edge_at
 gui_edge_at:
     movsd xmm2, xmm0
-    subsd xmm2, [rdi+Rect.x]        ; west
+    subsd xmm2, [rdi+Rect.x]
     movsd xmm3, [rdi+Rect.x]
     addsd xmm3, [rdi+Rect.w]
-    subsd xmm3, xmm0                ; east
+    subsd xmm3, xmm0
     movsd xmm4, xmm1
-    subsd xmm4, [rdi+Rect.y]        ; north
+    subsd xmm4, [rdi+Rect.y]
     movsd xmm5, [rdi+Rect.y]
     addsd xmm5, [rdi+Rect.h]
-    subsd xmm5, xmm1                ; south
+    subsd xmm5, xmm1
     movsd xmm6, xmm2
     minsd xmm6, xmm3
     minsd xmm6, xmm4
@@ -1384,7 +1259,7 @@ gui_edge_at:
     comisd xmm6, [.edge]
     jae .end
     movsd xmm7, [.corner]
-    xor ecx, ecx                    ; 1: north, 2: south, 4: west, 8: east
+    xor ecx, ecx
     comisd xmm4, xmm7
     jae .south
     or ecx, 1
@@ -1439,10 +1314,6 @@ gui_edge_at:
 .corner: dq CORNER
     section .text
 
-; gui_resize_edges(): the borders the system would have drawn: a strip
-; along each edge of the window, where the pointer shows which way a press
-; resizes it. They lie over everything else, so that a press there reaches
-; nothing underneath. A window that fills the screen has none.
 proc gui_resize_edges
     lvar .room, Rect_size
     lvar .r, Rect_size
@@ -1485,7 +1356,7 @@ proc gui_resize_edges
     test eax, eax
     js .next
     mov r12d, eax
-    lea edi, [rax+UI_CURSOR_N]
+    lea edi, [rax+UI_CURSOR_RESIZE]
     call ui_set_cursor
     cmp dword [ui_in+UiInput.pressed], 0
     je .next
