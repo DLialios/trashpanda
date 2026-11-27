@@ -564,3 +564,4 @@
 5012c8 v aes256_decrypt_init_ni_ crypto
 5012d0 v aes256_decrypt_block_ni_ crypto
 5012d8 v aes256_cbc_decrypt_ni_ crypto
+5012e0 v work_run_ download_fetch

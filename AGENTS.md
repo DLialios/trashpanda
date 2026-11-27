@@ -1,5 +1,7 @@
 # Project rules
 
+- **Only humans edit this file.** Don't change `AGENTS.md`; suggest the change
+  instead.
 - **No tests in this repository.** Use `/tmp` for disposable test fixtures;
   don't save them here.
 - **All code is x86-64 machine code in hex.** The program is the `.hex` files
