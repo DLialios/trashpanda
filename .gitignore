@@ -1,4 +1,6 @@
-target/
+build/
+/trashpanda
+*.zip
 *.key
 *.manifest
 trashpanda-log*.txt
