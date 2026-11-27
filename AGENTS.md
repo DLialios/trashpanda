@@ -23,8 +23,9 @@ Steam organizes content in four layers:
 
 Chunks are AES-256 encrypted with the depot key: a 16-byte ECB-encrypted IV,
 then an AES-CBC payload. The decrypted payload is compressed: `VSZa`, a CRC32,
-a zstd frame, the decompressed size and `zsv`. Older content uses `VZa`/LZMA or
-a zip container instead.
+a zstd frame, then a 15-byte trailer of the CRC32 again, the decompressed size,
+four more bytes and `zsv`. Older content uses `VZa`/LZMA or a zip container
+instead.
 
 ### Manifest format
 

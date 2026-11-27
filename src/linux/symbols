@@ -50,3 +50,5 @@
 500d88 v ui_clipboard_set ui_gtk
 500d90 v ui_clipboard_get ui_gtk
 5009a8 v update_restart update
+501800 v start_limits_ start
+501808 v ui_key_place_ ui_gtk
