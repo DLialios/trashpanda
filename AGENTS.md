@@ -1,3 +1,13 @@
+# Project rules
+
+- **No tests in this repository.** Use `/tmp` for disposable test fixtures;
+  don't save them here.
+- **All code is x86-64 machine code in hex.** The program is the `.hex` files
+  under `src/`, which `make` turns into the binaries. All code is written this
+  way.
+- **No new Markdown files without human consent.** Ask before creating any
+  `.md` file in this repository.
+
 # Steam game content
 
 Background on how Steam delivers game content: how it is stored, and what a
