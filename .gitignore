@@ -4,3 +4,4 @@ build/
 *.key
 *.manifest
 trashpanda-log*.txt
+/trashpanda.exe
