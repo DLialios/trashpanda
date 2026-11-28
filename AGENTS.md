@@ -7,6 +7,10 @@
 - **All code is x86-64 machine code in hex.** The program is the `.hex` files
   under `src/`, which `make` turns into the binaries. All code is written this
   way.
+- **No assemblers or compilers for app code.** Write the bytes in the `.hex`
+  files by hand; never produce them with an assembler, a compiler, or any
+  other tool that generates machine code. Test fixtures and harnesses may
+  use them.
 - **No new Markdown files without human consent.** Ask before creating any
   `.md` file in this repository.
 
