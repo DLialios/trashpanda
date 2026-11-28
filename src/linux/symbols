@@ -54,3 +54,4 @@
 501808 v ui_key_place_ ui_gtk
 501810 v http_header_ http
 5018a8 v config_dir_ settings
+5018b8 v disk_space disk
