@@ -576,3 +576,6 @@
 501328 l settings_save_ settings
 501330 l app_open_ gui
 501338 l games_field_ gui_view
+501340 l name_ok_ appinfo
+501348 l stem_ gui
+501350 l press_ gui
