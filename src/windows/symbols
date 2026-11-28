@@ -247,3 +247,4 @@
 501890 v remove_old win
 501898 v mkdir_error_ win
 5018a0 v stack_words_ win
+5018a8 v config_dir_ settings
