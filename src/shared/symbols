@@ -593,3 +593,6 @@
 5013b0 l update_ask_ update
 5013b8 l update_save_ update
 5013c0 v updater_check_saved update
+5013c8 l remember_ gui
+5013d0 l estimate_ gui
+5013d8 l relieve_ gui
