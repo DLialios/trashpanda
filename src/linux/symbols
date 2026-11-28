@@ -52,3 +52,4 @@
 5009a8 v update_restart update
 501800 v start_limits_ start
 501808 v ui_key_place_ ui_gtk
+5018a8 v config_dir_ settings
