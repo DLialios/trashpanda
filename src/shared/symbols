@@ -592,3 +592,4 @@
 5013f0 l prompt_ gui_view
 5013f8 l idle_text_ gui_view
 501400 l button_on_ gui_view
+501408 l spawn_download_ gui
